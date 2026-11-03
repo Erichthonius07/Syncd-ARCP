@@ -99,6 +99,12 @@ host's current orientation), so different phone sizes don't matter.
 | 2, landscape | left half | right half | | |
 | 2, portrait | top half | bottom half | | |
 | 3 to 4 | top-left | top-right | bottom-left | bottom-right |
+| any, **corners** layout | top-left | top-right | bottom-left | bottom-right |
+
+The host picks the layout on the player-count screen (**CORNERS** is the
+default). It travels to guests in the room event as `layout: "corners" | "auto"`.
+Use corners for party-game collections that give each player one button per
+corner. Use halves for 2-player split-screen games.
 
 - **Guest** (`CropLayout`): scales the host video so the guest's region fills
   the screen without distortion, clips the rest away, and turns each
@@ -110,6 +116,12 @@ host's current orientation), so different phone sizes don't matter.
   `dispatchGesture` uses).
 - Gestures: `TAP` (plus `long: true` for a 600 ms press) and `SWIPE`
   (`x,y` to `x2,y2` over `durationMs`; the end point is clamped to the region).
+- Simultaneous taps: Android runs one injected gesture at a time, and a new
+  one cancels the gesture in progress. `AccessibilityTapService` therefore
+  queues strokes, batches those that arrive within 8 ms into one
+  multi-finger gesture (up to 10 strokes), and dispatches the next batch
+  only when the current one finishes. No guest's tap gets cancelled. A
+  long host finger-press can still be interrupted by an injected gesture.
 - Latency: the guest sends `PING` over the data channel every 2 s, and the
   host answers `PONG`. The guest HUD shows the round trip in ms.
 

@@ -61,6 +61,11 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
 
   int maxPlayerCount = 2;
   bool gameStarted = false;
+
+  /// Corner layout: every player owns a quadrant even with 2 players. Right
+  /// for games with one button per corner; off = left/right (or top/bottom)
+  /// halves for 2-player split-screen games.
+  bool cornersLayout = true;
   bool roomOpen = false;
 
   /// username -> status (guests only).
@@ -129,7 +134,7 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
       if (!await socketService.waitUntilConnected()) {
         throw Exception(socketService.lastError ?? 'Not connected to server');
       }
-      socketService.openRoom(code, playerCount);
+      socketService.openRoom(code, playerCount, layout: cornersLayout ? 'corners' : 'auto');
       if (!mounted) return;
       Provider.of<ActivityService>(context, listen: false).log("Hosted game $code");
 
@@ -272,6 +277,7 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
       slot: status.playerSlot,
       playerCount: maxPlayerCount,
       landscape: _hostIsLandscape,
+      corners: cornersLayout,
     );
     double? n(String k) => (message[k] as num?)?.toDouble();
     final x1 = n('x'), y1 = n('y');
@@ -416,6 +422,36 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
                               ),
                             );
                           }).toList(),
+                        ),
+                        const SizedBox(height: 24),
+                        // Screen layout: how the host screen is split between players
+                        GestureDetector(
+                          onTap: () => setState(() => cornersLayout = !cornersLayout),
+                          child: NeoCard(
+                            color: colors.surface,
+                            child: Row(
+                              children: [
+                                Icon(cornersLayout ? Icons.grid_view : Icons.vertical_split, color: iconColor),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(cornersLayout ? "LAYOUT: CORNERS" : "LAYOUT: HALVES",
+                                          style: TextStyle(fontFamily: 'Pixer', fontSize: 14, color: textColor)),
+                                      Text(
+                                        cornersLayout
+                                            ? "Each player owns a corner (party games with corner buttons)"
+                                            : "2 players split the screen in half (split-screen games)",
+                                        style: Theme.of(context).textTheme.labelSmall,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Switch(value: cornersLayout, onChanged: (v) => setState(() => cornersLayout = v)),
+                              ],
+                            ),
+                          ),
                         ),
                       ],
                     ),

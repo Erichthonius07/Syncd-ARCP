@@ -13,6 +13,9 @@ import 'dart:ui' show Offset, Rect, Size;
 ///   2 players, landscape: P1 left half,  P2 right half
 ///   2 players, portrait:  P1 top half,   P2 bottom half
 ///   3-4 players:          P1 top-left, P2 top-right, P3 bottom-left, P4 bottom-right
+///   "corners" layout:     always the quadrants above, whatever the player count
+///                         (for games with one button per corner, e.g. the
+///                         "1 2 3 4 Player Games" style collections)
 class ScreenRegion {
   final double left, top, width, height;
   const ScreenRegion(this.left, this.top, this.width, this.height);
@@ -38,9 +41,10 @@ class ScreenRegion {
     required int slot,
     required int playerCount,
     required bool landscape,
+    bool corners = false,
   }) {
     if (playerCount <= 1) return full;
-    if (playerCount == 2) {
+    if (playerCount == 2 && !corners) {
       final first = slot <= 1;
       return landscape
           ? ScreenRegion(first ? 0 : 0.5, 0, 0.5, 1)

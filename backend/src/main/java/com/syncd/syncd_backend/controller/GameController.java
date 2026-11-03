@@ -68,7 +68,7 @@ public class GameController {
     @MessageMapping("/room/open")
     public void openRoom(@Payload RoomRequest req, Principal principal) {
         String user = principal.getName();
-        RoomRegistry.Result r = rooms.open(req.getGameCode(), user, req.getMaxPlayers());
+        RoomRegistry.Result r = rooms.open(req.getGameCode(), user, req.getMaxPlayers(), req.getLayout());
         replyAndBroadcast(user, req.getGameCode(), r);
     }
 

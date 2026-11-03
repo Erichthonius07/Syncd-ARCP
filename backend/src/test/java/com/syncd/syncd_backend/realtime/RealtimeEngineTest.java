@@ -134,8 +134,10 @@ class RealtimeEngineTest {
 
         BlockingQueue<Map<String, Object>> hostRoom = subscribe(host, "/user/queue/room");
         BlockingQueue<Map<String, Object>> hostTopic = subscribe(host, "/topic/room/" + code);
-        host.send("/app/room/open", Map.of("gameCode", code, "maxPlayers", 2));
-        assertEquals("STATE", poll(hostRoom).get("event"));
+        host.send("/app/room/open", Map.of("gameCode", code, "maxPlayers", 2, "layout", "corners"));
+        Map<String, Object> opened = poll(hostRoom);
+        assertEquals("STATE", opened.get("event"));
+        assertEquals("corners", opened.get("layout"));
         poll(hostTopic);
 
         BlockingQueue<Map<String, Object>> guestRoom = subscribe(guest, "/user/queue/room");

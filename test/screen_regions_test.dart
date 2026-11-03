@@ -15,6 +15,11 @@ void main() {
       expect([p2.left, p2.top, p2.width, p2.height], [0, 0.5, 1, 0.5]);
     });
 
+    test('corners layout gives quadrants even for 2 players', () {
+      final p2 = ScreenRegion.forSlot(slot: 2, playerCount: 2, landscape: false, corners: true);
+      expect([p2.left, p2.top, p2.width, p2.height], [0.5, 0, 0.5, 0.5]);
+    });
+
     test('4 players quadrants', () {
       final p4 = ScreenRegion.forSlot(slot: 4, playerCount: 4, landscape: true);
       expect([p4.left, p4.top], [0.5, 0.5]);

@@ -62,6 +62,18 @@ On the login screen tap **SERVER: ... (tap to change)** and enter
    half from B are ignored (logcat shows `🚫 ... outside P2 region`).
 8. Latency: B's top-left corner shows round-trip ms.
 
+### Playing "1 2 3 4 Player Games - Offline" (corner-button games)
+
+- Host: pick the player count and leave **LAYOUT: CORNERS** on. P1 (host) =
+  top-left, P2 = top-right, P3 = bottom-left, P4 = bottom-right.
+- Keep the host phone in **portrait**, start the stream, then open the game
+  and choose the same number of players inside the game.
+- Each guest sees only their own corner button. Check that a guest's tap
+  presses their button, and that two guests tapping at the same moment
+  both register.
+- In 2-player mode, check which corners the game uses. If P2's button is not
+  top-right, tell me and I'll make the mapping match.
+
 With 3 to 4 phones, pick 3 or 4 players. Each guest gets a quadrant (P2 top
 right, P3 bottom left, P4 bottom right).
 

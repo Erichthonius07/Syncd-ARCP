@@ -43,6 +43,7 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
   int? mySlot;
   String? hostUsername;
   int playerCount = 2;
+  bool cornersLayout = false;
   String statusText = "Connecting...";
 
   // Stream state
@@ -149,6 +150,7 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
       mySlot = (mine.first['slot'] as num).toInt();
       hostUsername = '${event['host']}';
       playerCount = (event['maxPlayers'] as num?)?.toInt() ?? playerCount;
+      cornersLayout = event['layout'] == 'corners';
       if (!isStreaming) statusText = "You are P$mySlot. Waiting for host to start...";
     });
     if (firstJoin) {
@@ -192,6 +194,7 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
       slot: mySlot ?? 2,
       playerCount: playerCount,
       landscape: video == null || video.width >= video.height,
+      corners: cornersLayout,
     );
   }
 

@@ -197,10 +197,11 @@ class SocketService with ChangeNotifier {
 
   // ---- Rooms ----
   /// Host: open the live room for a lobby created via REST.
-  void openRoom(String gameCode, int maxPlayers) {
+  /// [layout]: 'auto' (halves for 2 players) or 'corners' (always quadrants).
+  void openRoom(String gameCode, int maxPlayers, {String layout = 'auto'}) {
     setGameCode(gameCode);
     _roomAction = 'open';
-    _roomRequest = {'gameCode': currentGameCode, 'maxPlayers': maxPlayers};
+    _roomRequest = {'gameCode': currentGameCode, 'maxPlayers': maxPlayers, 'layout': layout};
     _send('/app/room/open', _roomRequest!);
   }
 

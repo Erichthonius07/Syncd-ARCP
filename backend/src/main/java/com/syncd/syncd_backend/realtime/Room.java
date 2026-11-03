@@ -20,19 +20,23 @@ public class Room {
     private final String gameCode;
     private final String host;
     private final int maxPlayers;
+    /** "auto" (halves for 2 players, quadrants for 3-4) or "corners" (always quadrants). */
+    private final String layout;
     /** slot -> username, host included at slot 1. */
     private final TreeMap<Integer, String> slots = new TreeMap<>();
 
-    Room(String gameCode, String host, int maxPlayers) {
+    Room(String gameCode, String host, int maxPlayers, String layout) {
         this.gameCode = gameCode;
         this.host = host;
         this.maxPlayers = maxPlayers;
+        this.layout = layout;
         slots.put(1, host);
     }
 
     public String getGameCode() { return gameCode; }
     public String getHost() { return host; }
     public int getMaxPlayers() { return maxPlayers; }
+    public String getLayout() { return layout; }
 
     public synchronized boolean contains(String username) { return slots.containsValue(username); }
 
@@ -77,6 +81,7 @@ public class Room {
         e.setGameCode(gameCode);
         e.setHost(host);
         e.setMaxPlayers(maxPlayers);
+        e.setLayout(layout);
         List<RoomEvent.Player> players = new ArrayList<>();
         slots.forEach((slot, user) -> players.add(new RoomEvent.Player(user, slot, user.equals(host))));
         e.setPlayers(players);

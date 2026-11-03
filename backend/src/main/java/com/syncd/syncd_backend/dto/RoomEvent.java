@@ -36,6 +36,7 @@ public class RoomEvent {
     private String gameCode;
     private String host;
     private int maxPlayers;
+    private String layout;
     private List<Player> players;
     private String error;
 
@@ -54,6 +55,8 @@ public class RoomEvent {
     public void setGameCode(String gameCode) { this.gameCode = gameCode; }
     public String getHost() { return host; }
     public void setHost(String host) { this.host = host; }
+    public String getLayout() { return layout; }
+    public void setLayout(String layout) { this.layout = layout; }
     public int getMaxPlayers() { return maxPlayers; }
     public void setMaxPlayers(int maxPlayers) { this.maxPlayers = maxPlayers; }
     public List<Player> getPlayers() { return players; }

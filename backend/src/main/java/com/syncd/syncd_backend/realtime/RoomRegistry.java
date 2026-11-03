@@ -40,7 +40,7 @@ public class RoomRegistry {
     }
 
     /** Host opens (or re-opens after reconnect) a room. */
-    public Result open(String gameCode, String host, Integer maxPlayers) {
+    public Result open(String gameCode, String host, Integer maxPlayers, String layout) {
         String code = normalize(gameCode);
         if (code == null || code.isEmpty()) return Result.fail("gameCode is required");
         int max = maxPlayers == null ? Room.MAX_PLAYERS : maxPlayers;
@@ -52,7 +52,8 @@ public class RoomRegistry {
             if (!existing.getHost().equals(host)) return Result.fail("Room " + code + " belongs to another host");
             return Result.ok(existing, 1); // host reconnect: keep guests
         }
-        Room room = new Room(code, host, max);
+        String l = "corners".equalsIgnoreCase(layout) ? "corners" : "auto";
+        Room room = new Room(code, host, max, l);
         rooms.put(code, room);
         return Result.ok(room, 1);
     }

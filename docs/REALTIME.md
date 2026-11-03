@@ -139,7 +139,7 @@ because in these games that player "sits" at the top edge of the phone.
 | TLS (hosted backend) | `--dart-define=SYNCD_TLS=true` (uses `https`/`wss`) |
 | TURN server | `--dart-define=SYNCD_TURN_URL=turn:host:3478 --dart-define=SYNCD_TURN_USER=... --dart-define=SYNCD_TURN_PASS=...` |
 | JWT secret | env `JWT_SECRET` (Base64, 64 bytes or more). The default is the old dev key |
-| Database | env `DB_URL`, `DB_USER`, `DB_PASSWORD` |
+| Database | `spring.datasource` in `application.yaml` (unchanged from the original) |
 | Port | env `PORT` (default 8080) |
 
 ## 7. Tests

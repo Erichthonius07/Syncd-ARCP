@@ -11,8 +11,7 @@ USB cables with USB debugging switched on.
 ## 0. Start the backend (laptop)
 
 1. Start PostgreSQL. The database `syncd`, user and password are set in
-   `backend/src/main/resources/application.yaml` (override with `DB_URL`,
-   `DB_USER`, `DB_PASSWORD`).
+   `backend/src/main/resources/application.yaml`.
 2. `cd backend` and run `mvn spring-boot:run` (Windows: `mvnw.cmd spring-boot:run`).
 3. Find the laptop's LAN IP. On Windows run `ipconfig` and read the "IPv4
    Address" line, for example `192.168.1.20`.

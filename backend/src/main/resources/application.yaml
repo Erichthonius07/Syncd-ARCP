@@ -1,14 +1,14 @@
 spring:
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/syncd}
-    username: ${DB_USER:postgres}
-    password: ${DB_PASSWORD:nehal123}
+    url: jdbc:postgresql://localhost:5432/syncd
+    username: postgres
+    password: nehal123
     driver-class-name: org.postgresql.Driver
 
   jpa:
     hibernate:
       ddl-auto: update
-    show-sql: ${SHOW_SQL:false}
+    show-sql: true
     properties:
       hibernate:
         format_sql: true

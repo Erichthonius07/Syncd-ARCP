@@ -99,12 +99,18 @@ host's current orientation), so different phone sizes don't matter.
 | 2, landscape | left half | right half | | |
 | 2, portrait | top half | bottom half | | |
 | 3 to 4 | top-left | top-right | bottom-left | bottom-right |
-| any, **corners** layout | top-left | top-right | bottom-left | bottom-right |
+| 2, **corners** layout | top-left | bottom-right | | |
+| 3 to 4, **corners** layout | top-left | top-right | bottom-left | bottom-right |
 
 The host picks the layout on the player-count screen (**CORNERS** is the
 default). It travels to guests in the room event as `layout: "corners" | "auto"`.
 Use corners for party-game collections that give each player one button per
 corner. Use halves for 2-player split-screen games.
+
+In the corners layout the gameplay happens in the middle of the screen, so
+guests see the **whole** host screen by default. Taps outside their corner are
+still dropped by the host. Guests in a top corner get the view rotated 180°,
+because in these games that player "sits" at the top edge of the phone.
 
 - **Guest** (`CropLayout`): scales the host video so the guest's region fills
   the screen without distortion, clips the rest away, and turns each

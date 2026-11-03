@@ -151,6 +151,10 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
       hostUsername = '${event['host']}';
       playerCount = (event['maxPlayers'] as num?)?.toInt() ?? playerCount;
       cornersLayout = event['layout'] == 'corners';
+      // Corner-button party games happen in the middle of the screen, so
+      // those guests see the whole screen by default (taps are still limited
+      // to their own corner by the host).
+      if (firstJoin && cornersLayout) showFullScreen = true;
       if (!isStreaming) statusText = "You are P$mySlot. Waiting for host to start...";
     });
     if (firstJoin) {
@@ -357,7 +361,11 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
 
   Widget _buildCroppedStream(Size video) {
     final region = _myRegion;
-    return LayoutBuilder(builder: (context, constraints) {
+    // Players in a top corner sit at the "top" of the phone in this kind of
+    // game, so turn their view upside down: their button ends up near them.
+    // Touches are measured inside the RotatedBox, so mapping is unaffected.
+    final flip = cornersLayout && region.isTopRow;
+    return RotatedBox(quarterTurns: flip ? 2 : 0, child: LayoutBuilder(builder: (context, constraints) {
       final view = Size(constraints.maxWidth, constraints.maxHeight);
       final layout = CropLayout.compute(
         view: view,
@@ -403,6 +411,6 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
           ),
         ),
       );
-    });
+    }));
   }
 }

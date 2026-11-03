@@ -1,18 +1,26 @@
 spring:
   datasource:
-    url: jdbc:postgresql://localhost:5432/syncd
-    username: postgres
-    password: nehal123
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/syncd}
+    username: ${DB_USER:postgres}
+    password: ${DB_PASSWORD:nehal123}
     driver-class-name: org.postgresql.Driver
 
   jpa:
     hibernate:
       ddl-auto: update
-    show-sql: true
+    show-sql: ${SHOW_SQL:false}
     properties:
       hibernate:
         format_sql: true
         dialect: org.hibernate.dialect.PostgreSQLDialect
 
 server:
-  port: 8080
+  port: ${PORT:8080}
+  error:
+    # send the reason of 4xx errors (e.g. "No user called bob") to the app
+    include-message: always
+
+# Override in production: JWT_SECRET must be a Base64 string of at least 64 bytes.
+syncd:
+  jwt:
+    secret: ${JWT_SECRET:TXlTdXBlclNlY3JldEtleUZvckpXVFRva2VuR2VuZXJhdGlvbkFuZElzVmVyeUxvbmdUb0Jlc2F0aXNmaWVk}

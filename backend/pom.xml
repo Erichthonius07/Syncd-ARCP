@@ -102,6 +102,13 @@
 			<scope>test</scope>
 		</dependency>
 
+		<!-- In-memory DB so the real-time integration test runs without PostgreSQL -->
+		<dependency>
+			<groupId>com.h2database</groupId>
+			<artifactId>h2</artifactId>
+			<scope>test</scope>
+		</dependency>
+
 		<dependency>
 			<groupId>org.apache.commons</groupId>
 			<artifactId>commons-lang3</artifactId>

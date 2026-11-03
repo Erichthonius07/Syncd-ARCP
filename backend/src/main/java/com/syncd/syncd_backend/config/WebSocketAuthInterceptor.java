@@ -1,20 +1,32 @@
 package com.syncd.syncd_backend.config;
 
 import com.syncd.syncd_backend.service.UserService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.Message;
 import org.springframework.messaging.MessageChannel;
+import org.springframework.messaging.MessagingException;
 import org.springframework.messaging.simp.stomp.StompCommand;
 import org.springframework.messaging.simp.stomp.StompHeaderAccessor;
 import org.springframework.messaging.support.ChannelInterceptor;
 import org.springframework.messaging.support.MessageHeaderAccessor;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 
+/**
+ * Authenticates every STOMP CONNECT frame with the JWT from the native
+ * "Authorization: Bearer <token>" header (sent by the Flutter SocketService).
+ *
+ * A CONNECT without a valid token is REJECTED (the client receives a STOMP
+ * ERROR frame). Previously it was let through without a Principal, which made
+ * every @MessageMapping crash later on principal.getName().
+ *
+ * After CONNECT, Spring keeps the Principal on the session, so SEND and
+ * SUBSCRIBE frames are attributed to the authenticated username. That username
+ * is what convertAndSendToUser() routes on, so peer IDs MUST be usernames.
+ */
 @Component
 public class WebSocketAuthInterceptor implements ChannelInterceptor {
 
@@ -31,42 +43,44 @@ public class WebSocketAuthInterceptor implements ChannelInterceptor {
         StompHeaderAccessor accessor =
                 MessageHeaderAccessor.getAccessor(message, StompHeaderAccessor.class);
 
-        if (accessor != null && StompCommand.CONNECT.equals(accessor.getCommand())) {
-            
-            // 1. Get the "Authorization" header from the STOMP CONNECT message
+        if (accessor == null) {
+            return message;
+        }
+
+        StompCommand command = accessor.getCommand();
+
+        if (StompCommand.CONNECT.equals(command)) {
             String authHeader = accessor.getFirstNativeHeader("Authorization");
-            logger.info("🔍 WebSocket CONNECT attempt - Authorization header: {}", authHeader != null ? "Present" : "Missing");
-            
-            if (authHeader != null && authHeader.startsWith("Bearer ")) {
-                try {
-                    String jwt = authHeader.substring(7);
-                    logger.info("🔐 Validating JWT token...");
+            if (authHeader == null || !authHeader.startsWith("Bearer ")) {
+                logger.warn("❌ STOMP CONNECT rejected: missing 'Authorization: Bearer <jwt>' header");
+                throw new MessagingException("Missing or malformed Authorization header");
+            }
 
-                    // 2. Validate the token
-                    String username = tokenProvider.getUsernameFromJWT(jwt);
-                    logger.info("👤 Token belongs to user: {}", username);
-                    
-                    UserDetails userDetails = userService.loadUserByUsername(username);
+            String jwt = authHeader.substring(7).trim();
+            try {
+                String username = tokenProvider.getUsernameFromJWT(jwt);
+                UserDetails userDetails = userService.loadUserByUsername(username);
 
-                    if (tokenProvider.validateToken(jwt, userDetails)) {
-                        // 3. Set the authenticated user in the security context
-                        UsernamePasswordAuthenticationToken authentication =
-                                new UsernamePasswordAuthenticationToken(
-                                        userDetails, null, userDetails.getAuthorities());
-                        
-                        SecurityContextHolder.getContext().setAuthentication(authentication);
-
-                        // 4. Associate the user with the WebSocket session
-                        accessor.setUser(authentication);
-                        logger.info("✅ WebSocket authentication successful for user: {}", username);
-                    } else {
-                        logger.warn("❌ Token validation failed for user: {}", username);
-                    }
-                } catch (Exception e) {
-                    logger.error("❌ Error during WebSocket authentication: {}", e.getMessage(), e);
+                if (!tokenProvider.validateToken(jwt, userDetails)) {
+                    throw new MessagingException("Invalid or expired token");
                 }
-            } else {
-                logger.warn("❌ No valid Authorization header found in STOMP CONNECT");
+
+                UsernamePasswordAuthenticationToken authentication =
+                        new UsernamePasswordAuthenticationToken(
+                                userDetails, null, userDetails.getAuthorities());
+                accessor.setUser(authentication);
+                logger.info("✅ WebSocket authenticated: {}", username);
+            } catch (MessagingException e) {
+                logger.warn("❌ STOMP CONNECT rejected: {}", e.getMessage());
+                throw e;
+            } catch (Exception e) {
+                logger.warn("❌ STOMP CONNECT rejected: {}", e.getMessage());
+                throw new MessagingException("Authentication failed: " + e.getMessage());
+            }
+        } else if (StompCommand.SEND.equals(command) || StompCommand.SUBSCRIBE.equals(command)) {
+            // Defence in depth: nothing may be sent/subscribed without an authenticated session.
+            if (accessor.getUser() == null) {
+                throw new MessagingException("Not authenticated");
             }
         }
         return message;

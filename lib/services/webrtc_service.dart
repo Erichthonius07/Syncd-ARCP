@@ -1,40 +1,55 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import '../config/app_config.dart';
+import 'accessibility_service.dart';
 
-typedef SdpSignalCallback = void Function(String peerId, String sdp);
-typedef IceCandidateCallback = void Function(String peerId, String candidate);
+typedef LocalSdpCallback = void Function(String peerId, String type, String sdp);
+typedef LocalIceCallback = void Function(
+    String peerId, String candidate, String? sdpMid, int? sdpMLineIndex);
 typedef DataChannelCallback = void Function(String peerId, RTCDataChannel channel);
 typedef RemoteStreamCallback = void Function(String peerId, MediaStream stream);
 typedef DataMessageCallback = void Function(String peerId, Map<String, dynamic> data);
+typedef PeerStateCallback = void Function(String peerId, RTCPeerConnectionState state);
 
+/// Multi-peer WebRTC, star topology: the host has one connection per guest.
+///
+/// Host:  startScreenShare() once, then createOfferForPeer(guestUsername)
+///        for every guest. The host also creates the "game-input" data channel.
+/// Guest: handleRemoteSdp(hostUsername, 'offer', sdp) answers automatically;
+///        the video arrives via onRemoteStream and the data channel via
+///        onDataChannel.
+///
+/// peerId is always the other side's real USERNAME.
 class WebRtcService with ChangeNotifier {
   final Map<String, RTCPeerConnection> _peerConnections = {};
   final Map<String, RTCDataChannel> _dataChannels = {};
   final Map<String, MediaStream> _remoteStreams = {};
-  
-  MediaStream? _localStream;
+  final Map<String, RTCPeerConnectionState> _states = {};
+  final Map<String, List<RTCIceCandidate>> _pendingIce = {};
+  final Set<String> _hasRemoteDescription = {};
 
-  final String Function() getGameCode;
-  final String Function() getUsername;
-  final SdpSignalCallback onSdpSignal;
-  final IceCandidateCallback onIceCandidate;
+  MediaStream? _localStream;
+  bool _captureServiceRunning = false;
+
+  final LocalSdpCallback onSdpSignal;
+  final LocalIceCallback onIceCandidate;
   final DataChannelCallback onDataChannel;
   final RemoteStreamCallback onRemoteStream;
   final DataMessageCallback? onDataMessage;
+  final PeerStateCallback? onPeerState;
 
   bool isInitialized = false;
-  bool isVideoEnabled = false;
-  bool isAudioEnabled = false;
+  bool get isSharingScreen => _localStream != null;
 
   WebRtcService({
-    required this.getGameCode,
-    required this.getUsername,
     required this.onSdpSignal,
     required this.onIceCandidate,
     required this.onDataChannel,
     required this.onRemoteStream,
     this.onDataMessage,
+    this.onPeerState,
   });
 
   Future<void> initialize() async {
@@ -42,252 +57,237 @@ class WebRtcService with ChangeNotifier {
     notifyListeners();
   }
 
-  Future<RTCPeerConnection> _createPeerConnection() async {
-    final configuration = {
-      'iceServers': [
-        {
-          'url': ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302']
-        }
-      ]
-    };
-
-    return await createPeerConnection(configuration, {
-      'mandatory': {},
-      'optional': [
-        {'DtlsSrtpKeyAgreement': true},
-      ]
+  // ------------------------------------------------------------------ host
+  /// Asks the user for screen-capture permission and starts capturing the
+  /// whole screen (not the camera).
+  Future<void> startScreenShare() async {
+    if (_localStream != null) return;
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      // 1) consent dialog, 2) mediaProjection foreground service, 3) capture.
+      final granted = await Helper.requestCapturePermission();
+      if (!granted) throw Exception('Screen capture permission denied');
+      await AccessibilityService.startCaptureService();
+      _captureServiceRunning = true;
+    }
+    _localStream = await navigator.mediaDevices.getDisplayMedia({
+      'audio': false,
+      'video': {
+        'frameRate': 30,
+      },
     });
+    notifyListeners();
   }
 
-  Future<void> createOfferForPeer(String peerId, {
-    bool withVideo = true,
-    bool withAudio = false,
-  }) async {
-    if (!isInitialized) await initialize();
+  Future<void> createOfferForPeer(String peerId) async {
+    // Re-offer from scratch if a previous attempt failed or the guest rejoined.
+    if (_peerConnections.containsKey(peerId)) await closePeerConnection(peerId);
 
-    if (_peerConnections.containsKey(peerId)) {
-      print('⚠️ Peer connection for $peerId already exists');
-      return;
+    final pc = await _newPeerConnection(peerId);
+
+    if (_localStream != null) {
+      for (final track in _localStream!.getTracks()) {
+        await pc.addTrack(track, _localStream!);
+      }
     }
 
-    final peerConnection = await _createPeerConnection();
-    _peerConnections[peerId] = peerConnection;
-
-    if (withVideo || withAudio) {
-      if (_localStream == null) {
-        _localStream = await navigator.mediaDevices.getUserMedia({
-          'audio': withAudio,
-          'video': withVideo
-              ? {'mandatory': {}, 'optional': []}
-              : false,
-        });
-      }
-
-      peerConnection.addStream(_localStream!);
-      isVideoEnabled = withVideo;
-      isAudioEnabled = withAudio;
-    }
-
-    peerConnection.onAddStream = (stream) {
-      _remoteStreams[peerId] = stream;
-      onRemoteStream(peerId, stream);
-      notifyListeners();
-    };
-
-    peerConnection.onRemoveStream = (stream) {
-      _remoteStreams.remove(peerId);
-      notifyListeners();
-    };
-
-    peerConnection.onIceCandidate = (candidate) {
-      if (candidate.candidate != null) {
-        onIceCandidate(peerId, candidate.candidate!);
-      }
-    };
-
-    peerConnection.onDataChannel = (channel) {
-      _dataChannels[peerId] = channel;
-      _setupDataChannelListeners(peerId, channel);
-      onDataChannel(peerId, channel);
-    };
-
-    final dataChannel = await peerConnection.createDataChannel(
+    final channel = await pc.createDataChannel(
       'game-input',
       RTCDataChannelInit()..ordered = true,
     );
-    _dataChannels[peerId] = dataChannel;
-    _setupDataChannelListeners(peerId, dataChannel);
+    _registerDataChannel(peerId, channel);
 
-    final offer = await peerConnection.createOffer({});
-    await peerConnection.setLocalDescription(offer);
-
-    onSdpSignal(peerId, offer.sdp ?? '');
+    final offer = await pc.createOffer({
+      'offerToReceiveVideo': false,
+      'offerToReceiveAudio': false,
+    });
+    await pc.setLocalDescription(offer);
+    onSdpSignal(peerId, 'offer', offer.sdp ?? '');
   }
 
-  Future<void> createAnswerForPeer(String peerId, String remoteSdp) async {
-    if (!isInitialized) await initialize();
+  // ------------------------------------------------------------- signaling
+  Future<void> handleRemoteSdp(String peerId, String type, String sdp) async {
+    try {
+      if (type == 'offer') {
+        // Guest side: a (re)offer always starts a fresh connection.
+        if (_peerConnections.containsKey(peerId)) await closePeerConnection(peerId);
+        final pc = await _newPeerConnection(peerId);
+        await pc.setRemoteDescription(RTCSessionDescription(sdp, 'offer'));
+        _hasRemoteDescription.add(peerId);
+        await _flushIce(peerId);
+        final answer = await pc.createAnswer({});
+        await pc.setLocalDescription(answer);
+        onSdpSignal(peerId, 'answer', answer.sdp ?? '');
+      } else if (type == 'answer') {
+        final pc = _peerConnections[peerId];
+        if (pc == null) {
+          debugPrint('❌ Answer from $peerId but no connection');
+          return;
+        }
+        await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
+        _hasRemoteDescription.add(peerId);
+        await _flushIce(peerId);
+      } else {
+        debugPrint('❌ Unknown SDP type "$type" from $peerId');
+      }
+    } catch (e) {
+      debugPrint('Error handling $type from $peerId: $e');
+    }
+  }
 
-    if (_peerConnections.containsKey(peerId)) {
-      print('⚠️ Peer connection for $peerId already exists');
+  /// ICE can arrive before the offer/answer; queue it until then.
+  Future<void> addIceCandidate(
+      String peerId, String candidate, String? sdpMid, int? sdpMLineIndex) async {
+    final c = RTCIceCandidate(candidate, sdpMid, sdpMLineIndex);
+    final pc = _peerConnections[peerId];
+    if (pc == null || !_hasRemoteDescription.contains(peerId)) {
+      _pendingIce.putIfAbsent(peerId, () => []).add(c);
       return;
     }
+    try {
+      await pc.addCandidate(c);
+    } catch (e) {
+      debugPrint('Error adding ICE candidate for $peerId: $e');
+    }
+  }
 
-    final peerConnection = await _createPeerConnection();
-    _peerConnections[peerId] = peerConnection;
+  Future<void> _flushIce(String peerId) async {
+    final pc = _peerConnections[peerId];
+    final queued = _pendingIce.remove(peerId);
+    if (pc == null || queued == null) return;
+    for (final c in queued) {
+      try {
+        await pc.addCandidate(c);
+      } catch (e) {
+        debugPrint('Error adding queued ICE for $peerId: $e');
+      }
+    }
+  }
 
-    peerConnection.onAddStream = (stream) {
+  Future<RTCPeerConnection> _newPeerConnection(String peerId) async {
+    final pc = await createPeerConnection({
+      'iceServers': AppConfig.iceServers,
+      'sdpSemantics': 'unified-plan',
+    });
+    _peerConnections[peerId] = pc;
+
+    pc.onIceCandidate = (candidate) {
+      final c = candidate.candidate;
+      if (c != null && c.isNotEmpty) {
+        onIceCandidate(peerId, c, candidate.sdpMid, candidate.sdpMLineIndex);
+      }
+    };
+
+    pc.onTrack = (RTCTrackEvent event) {
+      if (event.streams.isEmpty) return;
+      final stream = event.streams.first;
       _remoteStreams[peerId] = stream;
       onRemoteStream(peerId, stream);
       notifyListeners();
     };
 
-    peerConnection.onRemoveStream = (stream) {
-      _remoteStreams.remove(peerId);
+    pc.onDataChannel = (channel) => _registerDataChannel(peerId, channel);
+
+    pc.onConnectionState = (state) {
+      _states[peerId] = state;
+      debugPrint('🔗 $peerId: $state');
+      onPeerState?.call(peerId, state);
       notifyListeners();
     };
 
-    peerConnection.onIceCandidate = (candidate) {
-      if (candidate.candidate != null) {
-        onIceCandidate(peerId, candidate.candidate!);
-      }
-    };
-
-    peerConnection.onDataChannel = (channel) {
-      _dataChannels[peerId] = channel;
-      _setupDataChannelListeners(peerId, channel);
-      onDataChannel(peerId, channel);
-    };
-
-    final remoteDescription = RTCSessionDescription(remoteSdp, 'offer');
-    await peerConnection.setRemoteDescription(remoteDescription);
-
-    final answer = await peerConnection.createAnswer({});
-    await peerConnection.setLocalDescription(answer);
-
-    onSdpSignal(peerId, answer.sdp ?? '');
+    return pc;
   }
 
-  Future<void> addIceCandidateForPeer(String peerId, String candidate, int? sdpMLineIndex) async {
-    final peerConnection = _peerConnections[peerId];
-    if (peerConnection == null) {
-      print('❌ No peer connection found for $peerId');
-      return;
-    }
-
-    try {
-      await peerConnection.addCandidate(
-        RTCIceCandidate(candidate, 'video', sdpMLineIndex ?? 0),
-      );
-    } catch (e) {
-      print('Error adding ICE candidate for $peerId: $e');
-    }
-  }
-
-  Future<void> handleRemoteSdpForPeer(String peerId, String remoteSdp) async {
-    final peerConnection = _peerConnections[peerId];
-    if (peerConnection == null) {
-      print('❌ No peer connection found for $peerId');
-      return;
-    }
-
-    try {
-      final remoteDescription = RTCSessionDescription(remoteSdp, 'answer');
-      await peerConnection.setRemoteDescription(remoteDescription);
-    } catch (e) {
-      print('Error setting remote description for $peerId: $e');
-    }
-  }
-
-  void sendGameInput(String inputData, int playerSlot, String peerId) {
-    final dataChannel = _dataChannels[peerId];
-    if (dataChannel != null && dataChannel.state == RTCDataChannelState.RTCDataChannelOpen) {
-      final message = {
-        'type': 'INPUT',
-        'playerSlot': playerSlot,
-        'inputData': inputData,
-        'timestamp': DateTime.now().millisecondsSinceEpoch,
-      };
-      dataChannel.send(RTCDataChannelMessage(jsonEncode(message)));
-    }
-  }
-
-  void sendTapCoordinate(int x, int y, int playerSlot, {String? peerId}) {
-    final targetPeerId = peerId ?? (getUsername().startsWith('host') ? null : 'host');
-    
-    if (targetPeerId == null) {
-      for (final dataChannel in _dataChannels.values) {
-        if (dataChannel.state == RTCDataChannelState.RTCDataChannelOpen) {
-          final message = {
-            'type': 'TAP',
-            'x': x,
-            'y': y,
-            'playerSlot': playerSlot,
-            'timestamp': DateTime.now().millisecondsSinceEpoch,
-          };
-          dataChannel.send(RTCDataChannelMessage(jsonEncode(message)));
-        }
-      }
-    } else {
-      final dataChannel = _dataChannels[targetPeerId];
-      if (dataChannel != null && dataChannel.state == RTCDataChannelState.RTCDataChannelOpen) {
-        final message = {
-          'type': 'TAP',
-          'x': x,
-          'y': y,
-          'playerSlot': playerSlot,
-          'timestamp': DateTime.now().millisecondsSinceEpoch,
-        };
-        dataChannel.send(RTCDataChannelMessage(jsonEncode(message)));
-      }
-    }
-  }
-
-  void _setupDataChannelListeners(String peerId, RTCDataChannel dataChannel) {
-    dataChannel.onMessage = (RTCDataChannelMessage message) {
+  // --------------------------------------------------------- data channel
+  void _registerDataChannel(String peerId, RTCDataChannel channel) {
+    _dataChannels[peerId] = channel;
+    channel.onMessage = (RTCDataChannelMessage message) {
+      if (message.isBinary) return;
       try {
         final data = jsonDecode(message.text);
-        print('📨 Data from $peerId: $data');
-        onDataMessage?.call(peerId, data);
+        if (data is Map<String, dynamic>) onDataMessage?.call(peerId, data);
       } catch (e) {
-        print('Error parsing data channel message from $peerId: $e');
+        debugPrint('Bad data-channel message from $peerId: $e');
       }
     };
-
-    dataChannel.onDataChannelState = (RTCDataChannelState state) {
-      print('🔌 Data Channel State for $peerId: $state');
+    channel.onDataChannelState = (state) {
+      debugPrint('🔌 Data channel $peerId: $state');
+      if (state == RTCDataChannelState.RTCDataChannelOpen) onDataChannel(peerId, channel);
       notifyListeners();
     };
+    if (channel.state == RTCDataChannelState.RTCDataChannelOpen) onDataChannel(peerId, channel);
   }
 
+  /// Sends a JSON message over the data channel to one peer.
+  bool sendData(String peerId, Map<String, dynamic> message) {
+    final channel = _dataChannels[peerId];
+    if (channel == null || channel.state != RTCDataChannelState.RTCDataChannelOpen) return false;
+    channel.send(RTCDataChannelMessage(jsonEncode(message)));
+    return true;
+  }
+
+  void broadcastData(Map<String, dynamic> message) {
+    for (final peerId in _dataChannels.keys.toList()) {
+      sendData(peerId, message);
+    }
+  }
+
+  // ------------------------------------------------------------- queries
   MediaStream? getLocalStream() => _localStream;
   MediaStream? getRemoteStream(String peerId) => _remoteStreams[peerId];
-  RTCDataChannel? getDataChannel(String peerId) => _dataChannels[peerId];
-  bool isDataChannelOpen(String peerId) => _dataChannels[peerId]?.state == RTCDataChannelState.RTCDataChannelOpen;
-  
+  bool isDataChannelOpen(String peerId) =>
+      _dataChannels[peerId]?.state == RTCDataChannelState.RTCDataChannelOpen;
+  RTCPeerConnectionState? stateOf(String peerId) => _states[peerId];
+  bool hasPeer(String peerId) => _peerConnections.containsKey(peerId);
   List<String> getConnectedPeers() => _peerConnections.keys.toList();
   int getConnectedPeerCount() => _peerConnections.length;
 
+  /// Round-trip time to a peer in ms (from WebRTC stats), for the test log.
+  Future<double?> roundTripMs(String peerId) async {
+    final pc = _peerConnections[peerId];
+    if (pc == null) return null;
+    try {
+      for (final report in await pc.getStats()) {
+        final v = report.values;
+        if (report.type == 'candidate-pair' &&
+            (v['state'] == 'succeeded' || v['nominated'] == true) &&
+            v['currentRoundTripTime'] != null) {
+          return (v['currentRoundTripTime'] as num).toDouble() * 1000;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  // ------------------------------------------------------------- cleanup
   Future<void> closePeerConnection(String peerId) async {
-    final peerConnection = _peerConnections[peerId];
-    if (peerConnection != null) {
-      await peerConnection.close();
-      _peerConnections.remove(peerId);
-      _dataChannels.remove(peerId);
-      _remoteStreams.remove(peerId);
-      notifyListeners();
+    final pc = _peerConnections.remove(peerId);
+    _dataChannels.remove(peerId);
+    _remoteStreams.remove(peerId);
+    _states.remove(peerId);
+    _pendingIce.remove(peerId);
+    _hasRemoteDescription.remove(peerId);
+    await pc?.close();
+    notifyListeners();
+  }
+
+  Future<void> stopScreenShare() async {
+    for (final t in _localStream?.getTracks() ?? <MediaStreamTrack>[]) {
+      await t.stop();
+    }
+    await _localStream?.dispose();
+    _localStream = null;
+    if (_captureServiceRunning) {
+      await AccessibilityService.stopCaptureService();
+      _captureServiceRunning = false;
     }
   }
 
   @override
   Future<void> dispose() async {
-    for (final connection in _peerConnections.values) {
-      await connection.close();
+    for (final peerId in _peerConnections.keys.toList()) {
+      await closePeerConnection(peerId);
     }
-    _peerConnections.clear();
-    _dataChannels.clear();
-    _remoteStreams.clear();
-    
-    await _localStream?.dispose();
+    await stopScreenShare();
     isInitialized = false;
     super.dispose();
   }

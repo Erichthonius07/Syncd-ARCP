@@ -1,37 +1,92 @@
 import 'package:flutter/material.dart';
+import 'api_client.dart';
+import 'socket_service.dart';
 
 class Message {
   final String text;
   final bool isMe;
-  final String senderName; // NEW: Store who sent it
+  final String senderName;
 
-  Message({
-    required this.text,
-    required this.isMe,
-    required this.senderName
-  });
+  Message({required this.text, required this.isMe, required this.senderName});
 }
 
+/// Chat: history from GET /api/chat/{friend}, live messages over STOMP.
 class ChatService extends ChangeNotifier {
-  // Mock Data
-  final List<Message> _messages = [
-    Message(text: "Ready to start?", isMe: false, senderName: "Alex_99"),
-    Message(text: "Yeah, inviting the squad now.", isMe: true, senderName: "GAMER_ONE"),
-  ];
+  String? _me;
+  SocketService? _socket;
 
-  List<Message> getConversation(String friendName) {
-    return _messages;
+  /// friend -> messages, NEWEST FIRST (the chat ListView is reversed).
+  final Map<String, List<Message>> _conversations = {};
+  final Set<String> _loading = {};
+
+  void attach(String username, SocketService socket) {
+    if (_me != username) _conversations.clear();
+    _me = username;
+    _socket = socket;
+    socket.onChatMessage = _onIncoming;
   }
 
-  void sendMessage(String senderName, String text) {
-    // Add "You" as the sender for local display
-    _messages.insert(0, Message(text: text, isMe: true, senderName: "You"));
-    notifyListeners();
+  void detach() {
+    _socket?.onChatMessage = null;
+    _socket = null;
+    _me = null;
+    _conversations.clear();
+  }
 
-    // Mock Reply
-    Future.delayed(const Duration(seconds: 1), () {
-      _messages.insert(0, Message(text: "Got it!", isMe: false, senderName: "Alex_99"));
+  List<Message> getConversation(String friendName) {
+    final list = _conversations.putIfAbsent(friendName, () => []);
+    if (list.isEmpty && !_loading.contains(friendName)) {
+      _loadHistory(friendName);
+    }
+    return list;
+  }
+
+  Future<void> _loadHistory(String friend) async {
+    if (_me == null) return;
+    _loading.add(friend);
+    try {
+      final r = await ApiClient.get(
+          '/api/chat/${Uri.encodeComponent(friend)}', {'loggedInUsername': _me});
+      final data = ApiClient.decode(r) as List<dynamic>;
+      final history = data.map((m) {
+        final sender = (m['senderUsername'] ?? '').toString();
+        return Message(
+          text: (m['content'] ?? '').toString(),
+          isMe: sender == _me,
+          senderName: sender,
+        );
+      }).toList();
+      // Server sends oldest first; keep any messages that arrived meanwhile.
+      final list = _conversations.putIfAbsent(friend, () => []);
+      list.addAll(history.reversed);
       notifyListeners();
-    });
+    } catch (e) {
+      debugPrint('Chat history for $friend failed: $e');
+    } finally {
+      _loading.remove(friend);
+    }
+  }
+
+  void _onIncoming(Map<String, dynamic> data) {
+    final from = (data['from'] ?? '').toString();
+    if (from.isEmpty) return;
+    _conversations
+        .putIfAbsent(from, () => [])
+        .insert(0, Message(text: (data['text'] ?? '').toString(), isMe: false, senderName: from));
+    notifyListeners();
+  }
+
+  /// [localOnly] is for squad chats, which have no backend yet.
+  void sendMessage(String to, String text, {bool localOnly = false}) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    _conversations
+        .putIfAbsent(to, () => [])
+        .insert(0, Message(text: trimmed, isMe: true, senderName: _me ?? 'You'));
+    notifyListeners();
+    if (!localOnly) {
+      final sent = _socket?.sendChat(to, trimmed) ?? false;
+      if (!sent) debugPrint('Chat not sent: socket offline');
+    }
   }
 }

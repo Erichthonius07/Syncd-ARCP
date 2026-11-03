@@ -13,7 +13,7 @@ class JoinScreen extends StatefulWidget {
 
 class _JoinScreenState extends State<JoinScreen> {
   final TextEditingController codeController = TextEditingController();
-  int selectedSlot = 1;
+  int? selectedSlot; // null = any free slot (P1 is always the host)
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +67,8 @@ class _JoinScreenState extends State<JoinScreen> {
                             crossAxisSpacing: 12,
                             childAspectRatio: 2.5,
                             children: List.generate(4, (index) {
-                              final slot = index + 1;
+                              // First tile = AUTO, then P2..P4 (P1 is the host).
+                              final slot = index == 0 ? null : index + 1;
                               final isSelected = selectedSlot == slot;
                               return GestureDetector(
                                 onTap: () => setState(() => selectedSlot = slot),
@@ -82,7 +83,7 @@ class _JoinScreenState extends State<JoinScreen> {
                                   ),
                                   child: Center(
                                     child: Text(
-                                      "P$slot",
+                                      slot == null ? "AUTO" : "P$slot",
                                       style: TextStyle(
                                         fontFamily: 'Pixer',
                                         fontSize: 18,
@@ -109,7 +110,7 @@ class _JoinScreenState extends State<JoinScreen> {
                                 context,
                                 MaterialPageRoute(
                                   builder: (_) => GuestLobbyScreen(
-                                    lobbyCode: codeController.text,
+                                    lobbyCode: codeController.text.trim().toUpperCase(),
                                     playerSlot: selectedSlot,
                                   ),
                                 ),

@@ -1,15 +1,12 @@
 package com.example.frontend_sync_d
 
-import android.accessibilityservice.AccessibilityService
-import android.app.ActivityManager
+import android.Manifest
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
-import android.media.projection.MediaProjection
-import android.media.projection.MediaProjectionManager
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
-import androidx.annotation.RequiresApi
+import android.text.TextUtils
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -17,82 +14,81 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
 
     private val channelName = "com.syncd/accessibility"
-    private var accessibilityService: AccessibilityTapService? = null
-    private var mediaProjection: MediaProjection? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
+                // Normalized (0..1) coordinates from a guest -> real pixels on this screen.
+                "injectGesture" -> {
+                    val service = AccessibilityTapService.instance
+                    if (service == null) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val x1 = call.argument<Number>("x1")?.toDouble()
+                    val y1 = call.argument<Number>("y1")?.toDouble()
+                    if (x1 == null || y1 == null) {
+                        result.error("BAD_ARGS", "x1/y1 required", null)
+                        return@setMethodCallHandler
+                    }
+                    val x2 = call.argument<Number>("x2")?.toDouble() ?: x1
+                    val y2 = call.argument<Number>("y2")?.toDouble() ?: y1
+                    val duration = call.argument<Number>("durationMs")?.toLong() ?: 60L
+                    result.success(service.injectNormalized(x1, y1, x2, y2, duration))
+                }
                 "performTap" -> {
-                    val x = call.argument<Number>("x")?.toFloat() ?: return@setMethodCallHandler
-                    val y = call.argument<Number>("y")?.toFloat() ?: return@setMethodCallHandler
-                    performTap(x, y)
+                    val x = call.argument<Number>("x")?.toFloat()
+                    val y = call.argument<Number>("y")?.toFloat()
+                    if (x == null || y == null) {
+                        result.error("BAD_ARGS", "x/y required", null)
+                    } else {
+                        result.success(AccessibilityTapService.instance?.performTap(x, y) ?: false)
+                    }
+                }
+                "startCaptureService" -> {
+                    requestNotificationPermissionIfNeeded()
+                    ScreenCaptureService.start(this)
                     result.success(null)
                 }
-                "startScreenCapture" -> {
-                    startScreenCapture()
+                "stopCaptureService" -> {
+                    ScreenCaptureService.stop(this)
                     result.success(null)
                 }
+                // Kept for old callers: capture permission is now requested by
+                // flutter_webrtc (Helper.requestCapturePermission).
+                "startScreenCapture" -> result.success(null)
                 "requestAccessibilityPermission" -> {
-                    requestAccessibilityPermission()
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     result.success(null)
                 }
-                "isAccessibilityServiceEnabled" -> {
-                    result.success(isAccessibilityServiceEnabled())
-                }
+                "isAccessibilityServiceEnabled" -> result.success(isAccessibilityServiceEnabled())
                 else -> result.notImplemented()
             }
         }
     }
 
-    private fun performTap(x: Float, y: Float) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            accessibilityService?.performTap(x, y)
-        }
-    }
-
-    private fun startScreenCapture() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            val mediaProjectionManager = getSystemService(MediaProjectionManager::class.java)
-            val intent = mediaProjectionManager?.createScreenCaptureIntent()
-            if (intent != null) {
-                startActivityForResult(intent, SCREEN_RECORD_REQUEST_CODE)
-            }
-        }
-    }
-
-    private fun requestAccessibilityPermission() {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-        startActivity(intent)
-    }
-
+    /** Reads the system list of enabled services (getRunningServices no longer works). */
     private fun isAccessibilityServiceEnabled(): Boolean {
-        val manager = getSystemService(ActivityManager::class.java)
-        val services = manager.getRunningServices(Int.MAX_VALUE)
-        for (service in services) {
-            if (AccessibilityTapService::class.java.name == service.service.className) {
-                return true
-            }
+        if (AccessibilityTapService.instance != null) return true
+        val expected = ComponentName(this, AccessibilityTapService::class.java)
+        val enabled = Settings.Secure.getString(
+            contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabled)
+        for (component in splitter) {
+            if (ComponentName.unflattenFromString(component) == expected) return true
         }
         return false
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        
-        if (requestCode == SCREEN_RECORD_REQUEST_CODE && resultCode == RESULT_OK && data != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                val mediaProjectionManager = getSystemService(MediaProjectionManager::class.java)
-                mediaProjection = mediaProjectionManager?.getMediaProjection(resultCode, data)
-                println("✅ Screen capture permission granted")
-            }
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 77)
         }
     }
-
-    companion object {
-        private const val SCREEN_RECORD_REQUEST_CODE = 1000
-    }
 }
-

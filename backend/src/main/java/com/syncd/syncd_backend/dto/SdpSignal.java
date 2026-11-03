@@ -1,56 +1,40 @@
 package com.syncd.syncd_backend.dto;
 
 /**
- * DTO for WebRTC Session Description Protocol (SDP) signals.
- * This is used to send the "offer" and "answer"
- * between peers.
+ * WebRTC SDP offer/answer relayed between two members of the same room.
+ *
+ * peerId   = the TARGET's real username (host or guest). Required.
+ * toUser   = legacy alias of peerId.
+ * fromUser = set by the server from the authenticated session.
+ * type     = "offer" or "answer" (raw SDP text does not say which it is).
  */
 public class SdpSignal {
 
-    private String gameCode;  // The lobby
-    private String peerId;    // The peer identifier (guest_1, guest_2, etc. or host)
-    private String toUser;    // Legacy: The specific user this signal is for
-    private String fromUser;  // The user who sent this signal
-    private String sdp;       // The actual SDP payload (the offer/answer)
+    private String gameCode;
+    private String peerId;
+    private String toUser;
+    private String fromUser;
+    private String type;
+    private String sdp;
 
-    // --- Getters and Setters ---
-    public String getGameCode() {
-        return gameCode;
-    }
+    public String getGameCode() { return gameCode; }
+    public void setGameCode(String gameCode) { this.gameCode = gameCode; }
 
-    public void setGameCode(String gameCode) {
-        this.gameCode = gameCode;
-    }
+    public String getPeerId() { return peerId; }
+    public void setPeerId(String peerId) { this.peerId = peerId; }
 
-    public String getPeerId() {
-        return peerId;
-    }
+    public String getToUser() { return toUser; }
+    public void setToUser(String toUser) { this.toUser = toUser; }
 
-    public void setPeerId(String peerId) {
-        this.peerId = peerId;
-    }
+    public String getFromUser() { return fromUser; }
+    public void setFromUser(String fromUser) { this.fromUser = fromUser; }
 
-    public String getToUser() {
-        return toUser;
-    }
+    public String getType() { return type; }
+    public void setType(String type) { this.type = type; }
 
-    public void setToUser(String toUser) {
-        this.toUser = toUser;
-    }
+    public String getSdp() { return sdp; }
+    public void setSdp(String sdp) { this.sdp = sdp; }
 
-    public String getFromUser() {
-        return fromUser;
-    }
-
-    public void setFromUser(String fromUser) {
-        this.fromUser = fromUser;
-    }
-
-    public String getSdp() {
-        return sdp;
-    }
-
-    public void setSdp(String sdp) {
-        this.sdp = sdp;
-    }
+    /** The username this signal should be delivered to. */
+    public String target() { return peerId != null && !peerId.isBlank() ? peerId : toUser; }
 }

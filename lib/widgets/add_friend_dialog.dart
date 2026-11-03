@@ -43,12 +43,17 @@ class _AddFriendDialogState extends State<AddFriendDialog> {
             NeoCard(
               isButton: true,
               color: AppTheme.electricBlue,
-              onTap: () {
-                if (_controller.text.isNotEmpty) {
-                  Provider.of<FriendService>(context, listen: false).sendFriendRequest(_controller.text);
-                  Navigator.pop(context);
-                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Request sent to ${_controller.text}")));
-                }
+              onTap: () async {
+                final name = _controller.text.trim();
+                if (name.isEmpty) return;
+                final messenger = ScaffoldMessenger.of(context);
+                final navigator = Navigator.of(context);
+                final error = await Provider.of<FriendService>(context, listen: false).sendFriendRequest(name);
+                navigator.pop();
+                messenger.showSnackBar(SnackBar(
+                  backgroundColor: error == null ? null : Colors.red,
+                  content: Text(error ?? "Request sent to $name"),
+                ));
               },
               child: const Center(
                 child: Text("SEND REQUEST", style: TextStyle(fontFamily: 'Pixer', fontSize: 18, color: Colors.black)),

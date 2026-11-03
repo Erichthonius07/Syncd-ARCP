@@ -1,17 +1,25 @@
+import 'dart:async';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:flutter_animate/flutter_animate.dart';
+import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../widgets/dot_grid_background.dart';
 import '../widgets/neo_card.dart';
+import '../services/activity_service.dart';
+import '../services/api_client.dart';
+import '../services/auth_service.dart';
 import '../services/friend_service.dart';
 import '../services/socket_service.dart';
 import '../services/webrtc_service.dart';
 import '../services/accessibility_service.dart';
+import '../realtime/screen_regions.dart';
 import '../theme.dart';
 
 class HostScreen extends StatefulWidget {
+  /// Friends to invite straight away (e.g. starting from a squad).
   final List<String>? initialPlayers;
   final String? gameCode;
 
@@ -21,25 +29,31 @@ class HostScreen extends StatefulWidget {
   State<HostScreen> createState() => _HostScreenState();
 }
 
+/// Live status of one guest, keyed by USERNAME.
 class GuestStatus {
-  final int playerSlot;
-  final String guestId;
-  bool isConnected;
-  bool isStreaming;
+  final String username;
+  int playerSlot;
+  bool isConnected; // WebRTC data channel open
+  bool isStreaming; // video track sent / connection established
+  int tapCount = 0;
 
   GuestStatus({
     required this.playerSlot,
-    required this.guestId,
+    required this.username,
     this.isConnected = false,
     this.isStreaming = false,
   });
+
+  String get guestId => username;
 }
 
-class _HostScreenState extends State<HostScreen> {
-  late List<String> players;
-  late String gameCode;
+class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
+  /// Index 0 is the host (P1); filled from the server's room events.
+  List<String> players = [];
+  String gameCode = "....";
   late WebRtcService webRtcService;
   late SocketService socketService;
+  late String myUsername;
 
   bool isStreamingActive = false;
   bool isAccessibilityEnabled = false;
@@ -47,188 +61,302 @@ class _HostScreenState extends State<HostScreen> {
 
   int maxPlayerCount = 2;
   bool gameStarted = false;
+  bool roomOpen = false;
 
-  final Map<int, GuestStatus> guestStatus = {};
+  /// username -> status (guests only).
+  final Map<String, GuestStatus> guestStatus = {};
+  final Map<String, Timer> _retryTimers = {};
 
   @override
   void initState() {
     super.initState();
-    players = widget.initialPlayers != null ? List.from(widget.initialPlayers!) : ["You"];
-    gameCode = widget.gameCode ?? "SYNC-882";
-
+    WidgetsBinding.instance.addObserver(this);
     socketService = Provider.of<SocketService>(context, listen: false);
+    myUsername = Provider.of<AuthService>(context, listen: false).username ??
+        socketService.currentUsername ??
+        "host";
+    players = [myUsername];
 
     webRtcService = WebRtcService(
-      getGameCode: () => gameCode,
-      getUsername: () => "host",
-      onSdpSignal: (peerId, sdp) => socketService.sendSdpSignal(peerId, sdp),
-      onIceCandidate: (peerId, candidate) => socketService.sendIceCandidate(peerId, candidate),
+      onSdpSignal: (peerId, type, sdp) => socketService.sendSdpSignal(peerId, type, sdp),
+      onIceCandidate: (peerId, c, mid, idx) => socketService.sendIceCandidate(peerId, c, mid, idx),
       onDataChannel: (peerId, channel) {
-        print('📡 Data channel opened from $peerId');
+        debugPrint('📡 Data channel open with $peerId');
         _updateGuestStatus(peerId, connected: true);
       },
-      onRemoteStream: (peerId, stream) {
-        print('📹 Remote stream received from $peerId');
-        _updateGuestStatus(peerId, streaming: true);
-      },
+      onRemoteStream: (peerId, stream) {},
       onDataMessage: _handleDataMessage,
+      onPeerState: _onPeerState,
     );
 
-    socketService.onSdpSignal = (peerId, sdp) {
-      webRtcService.handleRemoteSdpForPeer(peerId, sdp);
-    };
+    socketService.onSdpSignal = (peerId, type, sdp) => webRtcService.handleRemoteSdp(peerId, type, sdp);
+    socketService.onIceCandidate =
+        (peerId, c, mid, idx) => webRtcService.addIceCandidate(peerId, c, mid, idx);
+    socketService.onRoomEvent = _onRoomEvent;
 
-    socketService.onIceCandidate = (peerId, candidate) {
-      webRtcService.addIceCandidateForPeer(peerId, candidate, null);
-    };
-
-    _initializeStreaming();
     _checkAccessibilityPermission();
 
-    // If players were passed initially (e.g. from Squads), start game immediately
+    // Started from a squad: 4-player room, invite everyone.
     if (widget.initialPlayers != null) {
-      _startGame(4); // Default to 4 for squads
+      WidgetsBinding.instance.addPostFrameCallback((_) => _startGame(4));
     }
   }
 
-  void _initializeGuestSlots(int playerCount) {
-    guestStatus.clear();
-    // Guests are player 2, 3, 4 etc.
-    int guestCount = playerCount - 1;
-
-    for (int i = 1; i <= guestCount; i++) {
-      guestStatus[i] = GuestStatus(
-        playerSlot: i,
-        guestId: 'guest_$i',
-      );
-    }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back from Android Settings after enabling the service.
+    if (state == AppLifecycleState.resumed) _checkAccessibilityPermission();
   }
 
-  void _startGame(int playerCount) {
+  // ------------------------------------------------------------ room setup
+  Future<void> _startGame(int playerCount) async {
     setState(() {
       maxPlayerCount = playerCount;
       gameStarted = true;
+      connectionStatus = "CREATING LOBBY...";
     });
-    _initializeGuestSlots(playerCount);
-  }
 
-  void _updateGuestStatus(String peerId, {bool? connected, bool? streaming}) {
-    final slotNum = int.tryParse(peerId.split('_').last) ?? 0;
-    if (slotNum > 0 && slotNum < maxPlayerCount && guestStatus.containsKey(slotNum)) {
-      setState(() {
-        if (connected != null) guestStatus[slotNum]!.isConnected = connected;
-        if (streaming != null) guestStatus[slotNum]!.isStreaming = streaming;
-      });
-    }
-  }
-
-  Future<void> _initializeStreaming() async {
     try {
-      socketService.setGameCode(gameCode);
-      await webRtcService.initialize();
-      setState(() {
-        connectionStatus = "INITIALIZED";
-      });
+      String code = widget.gameCode ?? '';
+      if (code.isEmpty) {
+        final lobby = ApiClient.decode(await ApiClient.post('/api/lobby/create',
+            query: {'hostUsername': myUsername})) as Map<String, dynamic>;
+        code = '${lobby['gameCode']}';
+      }
+      if (!mounted) return;
+      setState(() => gameCode = code);
+
+      if (!await socketService.waitUntilConnected()) {
+        throw Exception(socketService.lastError ?? 'Not connected to server');
+      }
+      socketService.openRoom(code, playerCount);
+      if (!mounted) return;
+      Provider.of<ActivityService>(context, listen: false).log("Hosted game $code");
+
+      for (final friend in widget.initialPlayers ?? const <String>[]) {
+        if (friend != myUsername) socketService.sendInvite(friend, code);
+      }
     } catch (e) {
-      print('Error initializing streaming: $e');
-      setState(() {
-        connectionStatus = "ERROR";
-      });
+      if (!mounted) return;
+      setState(() => connectionStatus = "ERROR");
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: Colors.red, content: Text("Could not create game: $e")));
     }
+  }
+
+  void _onRoomEvent(Map<String, dynamic> event) {
+    if (!mounted) return;
+    final type = event['event'];
+    if (type == 'ERROR') {
+      setState(() => connectionStatus = "ERROR");
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: Colors.red, content: Text('${event['error']}')));
+      return;
+    }
+    if (type != 'STATE' || '${event['gameCode']}' != gameCode) return;
+
+    final list = (event['players'] as List<dynamic>? ?? [])
+        .map((p) => (username: '${p['username']}', slot: (p['slot'] as num).toInt()))
+        .toList()
+      ..sort((a, b) => a.slot.compareTo(b.slot));
+
+    final current = {for (final p in list) p.username: p.slot};
+    final departed = guestStatus.keys.where((u) => !current.containsKey(u)).toList();
+    final arrived = <String>[];
+
+    setState(() {
+      roomOpen = true;
+      if (connectionStatus == "CREATING LOBBY..." || connectionStatus == "CONNECTING...") {
+        connectionStatus = "WAITING FOR PLAYERS";
+      }
+      players = list.map((p) => p.username).toList();
+      for (final u in departed) {
+        guestStatus.remove(u);
+      }
+      for (final p in list) {
+        if (p.username == myUsername) continue;
+        final existing = guestStatus[p.username];
+        if (existing == null) {
+          guestStatus[p.username] = GuestStatus(playerSlot: p.slot, username: p.username);
+          arrived.add(p.username);
+        } else {
+          existing.playerSlot = p.slot;
+        }
+      }
+    });
+
+    for (final u in departed) {
+      _retryTimers.remove(u)?.cancel();
+      webRtcService.closePeerConnection(u);
+    }
+    // A guest who joins while we are already streaming gets an offer now.
+    if (isStreamingActive) {
+      for (final u in arrived) {
+        webRtcService.createOfferForPeer(u);
+      }
+    }
+  }
+
+  // --------------------------------------------------------- peer status
+  void _updateGuestStatus(String peerId, {bool? connected, bool? streaming}) {
+    final status = guestStatus[peerId];
+    if (status == null || !mounted) return;
+    setState(() {
+      if (connected != null) status.isConnected = connected;
+      if (streaming != null) status.isStreaming = streaming;
+    });
+  }
+
+  void _onPeerState(String peerId, RTCPeerConnectionState state) {
+    switch (state) {
+      case RTCPeerConnectionState.RTCPeerConnectionStateConnected:
+        _retryTimers.remove(peerId)?.cancel();
+        _updateGuestStatus(peerId, connected: true, streaming: webRtcService.isSharingScreen);
+        _logRtt(peerId);
+        break;
+      case RTCPeerConnectionState.RTCPeerConnectionStateDisconnected:
+      case RTCPeerConnectionState.RTCPeerConnectionStateFailed:
+        _updateGuestStatus(peerId, connected: false, streaming: false);
+        // Reconnect: if the guest is still in the room, offer again shortly.
+        _retryTimers.remove(peerId)?.cancel();
+        _retryTimers[peerId] = Timer(const Duration(seconds: 3), () {
+          if (mounted && isStreamingActive && guestStatus.containsKey(peerId)) {
+            debugPrint('🔁 Re-offering to $peerId');
+            webRtcService.createOfferForPeer(peerId);
+          }
+        });
+        break;
+      default:
+        break;
+    }
+  }
+
+  Future<void> _logRtt(String peerId) async {
+    await Future.delayed(const Duration(seconds: 2));
+    final rtt = await webRtcService.roundTripMs(peerId);
+    if (rtt != null) debugPrint('⏱️ RTT to $peerId: ${rtt.toStringAsFixed(0)} ms');
   }
 
   Future<void> _checkAccessibilityPermission() async {
     final enabled = await AccessibilityService.isAccessibilityServiceEnabled();
-    setState(() {
-      isAccessibilityEnabled = enabled;
-    });
+    if (!mounted) return;
+    setState(() => isAccessibilityEnabled = enabled);
   }
 
-  void _handleDataMessage(String peerId, Map<String, dynamic> message) async {
-    final type = message['type'];
-
-    if (type == 'TAP') {
-      final x = (message['x'] as num).toDouble();
-      final y = (message['y'] as num).toDouble();
-      final playerSlot = message['playerSlot'] as int?;
-
-      print('📍 Tap from $peerId: x=$x, y=$y, player=$playerSlot');
-
-      try {
-        await AccessibilityService.performTap(x, y);
-      } catch (e) {
-        print('❌ Error injecting tap: $e');
-      }
-    } else if (type == 'INPUT') {
-      final inputData = message['inputData'] as String?;
-      print('🎮 Input from $peerId: $inputData');
+  Future<void> _onAccessibilityButton() async {
+    await _checkAccessibilityPermission();
+    if (!isAccessibilityEnabled) {
+      await AccessibilityService.requestAccessibilityPermission();
     }
   }
 
-  void _kickPlayer(String name) {
-    setState(() {
-      players.remove(name);
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text("Kicked $name"))
+  // ------------------------------------------------------------ input
+  bool get _hostIsLandscape {
+    final size = ui.PlatformDispatcher.instance.views.first.physicalSize;
+    return size.width >= size.height;
+  }
+
+  /// Guests send normalized host-screen coordinates (see screen_regions.dart).
+  /// A guest may only touch inside their own region; anything else is dropped.
+  void _handleDataMessage(String peerId, Map<String, dynamic> message) async {
+    final status = guestStatus[peerId];
+    if (status == null) return; // not (or no longer) in the room
+    final type = message['type'];
+    if (type == 'PING') {
+      webRtcService.sendData(peerId, {'type': 'PONG', 't': message['t']});
+      return;
+    }
+    if (type != 'TAP' && type != 'SWIPE') return;
+
+    final region = ScreenRegion.forSlot(
+      slot: status.playerSlot,
+      playerCount: maxPlayerCount,
+      landscape: _hostIsLandscape,
     );
+    double? n(String k) => (message[k] as num?)?.toDouble();
+    final x1 = n('x'), y1 = n('y');
+    if (x1 == null || y1 == null || !region.contains(x1, y1)) {
+      debugPrint('🚫 $peerId touched outside P${status.playerSlot} region: ($x1, $y1)');
+      return;
+    }
+    var x2 = x1, y2 = y1;
+    var duration = 60;
+    if (type == 'SWIPE') {
+      final end = region.clamp(Offset(n('x2') ?? x1, n('y2') ?? y1));
+      x2 = end.dx;
+      y2 = end.dy;
+      duration = ((message['durationMs'] as num?)?.toInt() ?? 200).clamp(50, 2000);
+    } else if (message['long'] == true) {
+      duration = 600;
+    }
+
+    status.tapCount++;
+    final ok = await AccessibilityService.injectGesture(
+        startX: x1, startY: y1, endX: x2, endY: y2, durationMs: duration);
+    if (!ok && mounted && isAccessibilityEnabled) {
+      setState(() => isAccessibilityEnabled = false);
+    }
+  }
+
+  // ------------------------------------------------------------ actions
+  void _kickPlayer(String name) {
+    socketService.sendKick(gameCode, name);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Kicked $name")));
   }
 
   void _inviteFriend(String name) {
-    if (players.length < maxPlayerCount) {
-      setState(() {
-        players.add(name);
-      });
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Invited $name"))
-      );
-    } else {
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Lobby is full!"))
-      );
+    Navigator.pop(context);
+    if (players.length >= maxPlayerCount) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Lobby is full!")));
+      return;
     }
+    socketService.sendInvite(name, gameCode);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Invited $name")));
   }
 
   Future<void> _startStreaming() async {
+    if (isStreamingActive) return;
     if (!isAccessibilityEnabled) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Enable Accessibility Service to stream"))
-      );
+          const SnackBar(content: Text("Enable Accessibility Service to stream")));
       return;
     }
 
     try {
-      await AccessibilityService.startScreenCapture();
-      await Future.delayed(const Duration(milliseconds: 500));
+      setState(() => connectionStatus = "STARTING CAPTURE...");
+      await webRtcService.startScreenShare();
 
-      for (final slot in guestStatus.keys) {
-        final peerId = guestStatus[slot]!.guestId;
-        print('🎬 Creating offer for guest slot $slot (peerId: $peerId)');
-        await webRtcService.createOfferForPeer(peerId, withVideo: true, withAudio: false);
-        await Future.delayed(const Duration(milliseconds: 100));
+      for (final username in guestStatus.keys.toList()) {
+        debugPrint('🎬 Offer to ${guestStatus[username]!.playerSlot}: $username');
+        await webRtcService.createOfferForPeer(username);
       }
 
+      if (!mounted) return;
       setState(() {
         isStreamingActive = true;
         connectionStatus = "STREAMING";
       });
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Stream Started for all guests!"))
-      );
+          const SnackBar(content: Text("Stream started. Switch to your game now.")));
     } catch (e) {
-      print('Error starting stream: $e');
-      ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Error: $e"))
-      );
+      debugPrint('Error starting stream: $e');
+      if (!mounted) return;
+      setState(() => connectionStatus = "ERROR");
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    for (final t in _retryTimers.values) {
+      t.cancel();
+    }
+    socketService.onRoomEvent = null;
+    socketService.onSdpSignal = null;
+    socketService.onIceCandidate = null;
+    socketService.leaveRoom(); // host leaving closes the room for everyone
     webRtcService.dispose();
-    socketService.disconnect();
     super.dispose();
   }
 
@@ -342,7 +470,7 @@ class _HostScreenState extends State<HostScreen> {
 
                           GestureDetector(
                             onTap: () {
-                              Clipboard.setData(const ClipboardData(text: "SYNC-882"));
+                              Clipboard.setData(ClipboardData(text: gameCode));
                               ScaffoldMessenger.of(context).showSnackBar(
                                   const SnackBar(content: Text("Code Copied!"))
                               );
@@ -381,9 +509,9 @@ class _HostScreenState extends State<HostScreen> {
                       final slotNum = index + 1;
                       final isOccupied = index < players.length;
                       final name = isOccupied ? players[index] : "WAITING...";
-                      final isMe = name == "You";
-                      // Only check guest status for slots > 1 (Host is slot 1)
-                      final status = slotNum > 1 ? guestStatus[slotNum] : null;
+                      final isMe = name == myUsername;
+                      // Host (P1) has no guest status
+                      final status = isMe ? null : guestStatus[name];
 
                       if (!isOccupied) {
                         // --- EMPTY SLOT (INVITE BUTTON) ---
@@ -425,8 +553,12 @@ class _HostScreenState extends State<HostScreen> {
                                 Icon(Icons.person, size: 32, color: iconColor),
                                 const SizedBox(height: 8),
                                 Text(
-                                    name,
+                                    isMe ? "$name (YOU)" : name,
                                     style: TextStyle(fontFamily: 'Pixer', fontSize: 14, color: textColor)
+                                ),
+                                Text(
+                                    "P${isMe ? 1 : (status?.playerSlot ?? slotNum)}",
+                                    style: TextStyle(fontFamily: 'Pixer', fontSize: 10, color: textColor)
                                 ),
                                 const SizedBox(height: 4),
                                 if (status != null)
@@ -484,7 +616,7 @@ class _HostScreenState extends State<HostScreen> {
                       child: NeoCard(
                         color: colors.actionHost,
                         isButton: true,
-                        onTap: isAccessibilityEnabled ? _startStreaming : null,
+                        onTap: isAccessibilityEnabled && roomOpen ? _startStreaming : null,
                         child: Center(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
@@ -507,7 +639,7 @@ class _HostScreenState extends State<HostScreen> {
                     NeoCard(
                       color: isAccessibilityEnabled ? AppTheme.matrixGreen : AppTheme.hotPink,
                       isButton: true,
-                      onTap: _checkAccessibilityPermission,
+                      onTap: _onAccessibilityButton,
                       child: Icon(
                         isAccessibilityEnabled ? Icons.check : Icons.warning,
                         color: Colors.white,
@@ -523,7 +655,6 @@ class _HostScreenState extends State<HostScreen> {
     );
   }
 
-  // ... [_showInviteDialog] remains the same ...
   void _showInviteDialog(BuildContext context, FriendService service) {
     final colors = AppTheme.c(context);
     showDialog(

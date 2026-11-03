@@ -3,6 +3,7 @@ package com.syncd.syncd_backend.config;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 
@@ -14,11 +15,15 @@ import java.util.function.Function;
 @Component
 public class JwtTokenProvider {
 
-    // 1. Use a fixed secret key (in production, this should come from environment variables)
-    // This is a Base64-encoded 64-byte (512-bit) key suitable for HS512
-    private static final String FIXED_SECRET = "TXlTdXBlclNlY3JldEtleUZvckpXVFRva2VuR2VuZXJhdGlvbkFuZElzVmVyeUxvbmdUb0Jlc2F0aXNmaWVk";
-    
-    private final SecretKey jwtSecretKey = Keys.hmacShaKeyFor(Base64.getDecoder().decode(FIXED_SECRET));
+    // 1. Secret key comes from application.yaml (syncd.jwt.secret), which reads
+    // the JWT_SECRET environment variable and falls back to the old fixed dev key.
+    // It must be a Base64-encoded key of at least 64 bytes (HS512).
+    private final SecretKey jwtSecretKey;
+
+    public JwtTokenProvider(@Value("${syncd.jwt.secret}") String base64Secret) {
+        this.jwtSecretKey = Keys.hmacShaKeyFor(Base64.getDecoder().decode(base64Secret));
+    }
+
     private final long jwtExpirationInMs = 86400000; // 24 hours
 
     // 2. Generate a token for a user

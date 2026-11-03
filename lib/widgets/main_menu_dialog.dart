@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/friend_service.dart';
+import '../services/session.dart';
 import '../theme.dart';
 import 'neo_card.dart';
 import '../screens/settings_screen.dart';
@@ -108,9 +109,11 @@ class MainMenuDialog extends StatelessWidget {
             Navigator.pop(context);
             Navigator.push(context, MaterialPageRoute(builder: (_) => const ReportBugScreen()));
           }),
-          _buildMenuOption(context, "LOGOUT", Icons.exit_to_app, AppTheme.hotPink, () {
-            Navigator.pop(context);
-            Navigator.pushNamedAndRemoveUntil(context, '/login', (route) => false);
+          _buildMenuOption(context, "LOGOUT", Icons.exit_to_app, AppTheme.hotPink, () async {
+            final navigator = Navigator.of(context);
+            await endSession(context); // closes the socket, clears the token
+            navigator.pop();
+            navigator.pushNamedAndRemoveUntil('/login', (route) => false);
           }),
 
           const SizedBox(height: 20),

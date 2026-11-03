@@ -25,7 +25,7 @@ This repository contains both the **Flutter frontend** and the **Spring Boot + P
 
 ```
 Syncd-ARCP/
-├── frontend/                     # Flutter frontend (mock-data-based)
+├── lib/                          # Flutter frontend (talks to the backend over REST + STOMP)
 │   ├── lib/
 │   └── pubspec.yaml
 │
@@ -77,7 +77,7 @@ Syncd-ARCP/
   * Full Flutter UI built and functional.
   * Custom glassmorphism design + glitch splash screen.
   * Navigation and Provider-based state management working.
-  * Currently uses **mock data** in `lib/services/` (no API calls yet).
+  * Services in `lib/services/` call the real backend (REST via `api_client.dart`, real-time via STOMP in `socket_service.dart`). Squads are still device-local.
 
 ### ⚙️ Environment Verified
 
@@ -222,8 +222,9 @@ POST http://localhost:8080/api/lobby/join?gameCode=A4T7&participantUsername=amaa
 
 ## 💡 Frontend Notes
 
-  * The Flutter app currently consumes mock data.
-  * All API services in `lib/services/` are ready for integration. The frontend team can now begin replacing the mock data with live `http` calls to the `localhost:8080` endpoints.
+  * The Flutter app talks to the real backend. Set the server address on the login screen (tap **SERVER**) or build with `--dart-define=SYNCD_HOST=<ip>:8080`.
+  * Real-time protocol (rooms, signaling, chat, input): see [`docs/REALTIME.md`](docs/REALTIME.md).
+  * How to test on phones: see [`docs/TESTING.md`](docs/TESTING.md).
 
 -----
 

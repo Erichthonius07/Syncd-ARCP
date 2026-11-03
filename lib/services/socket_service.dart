@@ -2,97 +2,151 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:stomp_dart_client/stomp_dart_client.dart';
+import '../config/app_config.dart';
 
-// Same typedefs as before, so host_screen / guest_lobby_screen keep working.
-// NOTE: peerId == the other player's real USERNAME (not "guest_1").
-typedef SdpSignalCallback = void Function(String peerId, String sdp);
-typedef IceCandidateCallback = void Function(String peerId, String candidate);
-typedef GameInputCallback = void Function(Map<String, dynamic> input);
-typedef ChatCallback = void Function(Map<String, dynamic> message);
-typedef InviteCallback = void Function(Map<String, dynamic> invite);
+// NOTE: every peerId below is the other player's real USERNAME (the server
+// routes /user/... destinations by the authenticated username).
+typedef SocketSdpCallback = void Function(String peerId, String type, String sdp);
+typedef SocketIceCallback = void Function(
+    String peerId, String candidate, String? sdpMid, int? sdpMLineIndex);
+typedef JsonCallback = void Function(Map<String, dynamic> data);
 
+/// One STOMP connection per app session, opened after login.
+///
+/// Screens must NOT call [disconnect] when they close; use [leaveRoom].
+/// [disconnect] is for logout only.
 class SocketService with ChangeNotifier {
-  // ---- CONFIG: change this to your backend address ----
-  // Android emulator -> 10.0.2.2 | real phone -> your laptop's LAN IP
-  // (run `ipconfig` on Windows) | later -> your public/hosted server.
-  static String serverHost = '10.0.2.2:8080';
-  static String get wsUrl => 'ws://$serverHost/ws-sync/websocket';
-
   StompClient? _client;
-  final List<void Function({Map<String, String>? unsubscribeHeaders})> _subs = [];
+  final Map<String, StompUnsubscribe> _subs = {};
 
   bool isConnected = false;
+  String? lastError;
   String? currentGameCode;
   String? currentUsername;
 
-  // Callbacks used by screens
-  SdpSignalCallback? onSdpSignal;
-  IceCandidateCallback? onIceCandidate;
-  GameInputCallback? onGameInput;
-  ChatCallback? onChatMessage;
-  InviteCallback? onInvite;
+  // The room we are in, re-sent automatically after a reconnect.
+  Map<String, dynamic>? _roomRequest;
+  String? _roomAction; // 'open' | 'join'
+
+  // Callbacks used by screens/services.
+  SocketSdpCallback? onSdpSignal;
+  SocketIceCallback? onIceCandidate;
+  JsonCallback? onGameInput;
+  JsonCallback? onChatMessage;
+  JsonCallback? onInvite;
+  JsonCallback? onRoomEvent;
 
   // ---------------- CONNECT ----------------
   void connect(String jwtToken, {String? username}) {
-    if (isConnected || _client != null) return;
     currentUsername = username ?? currentUsername;
+    if (_client != null) return;
 
     _client = StompClient(
       config: StompConfig(
-        url: wsUrl,
-        // Your WebSocketAuthInterceptor must read this header.
+        url: AppConfig.wsUrl,
+        // Read by WebSocketAuthInterceptor on the STOMP CONNECT frame.
         stompConnectHeaders: {'Authorization': 'Bearer $jwtToken'},
         webSocketConnectHeaders: {'Authorization': 'Bearer $jwtToken'},
-        reconnectDelay: const Duration(seconds: 5),
+        reconnectDelay: const Duration(seconds: 3),
         heartbeatIncoming: const Duration(seconds: 10),
         heartbeatOutgoing: const Duration(seconds: 10),
+        connectionTimeout: const Duration(seconds: 8),
         onConnect: _onConnect,
-        onDisconnect: (_) {
-          isConnected = false;
-          debugPrint('❌ SOCKET DISCONNECTED');
+        onDisconnect: (_) => _markDisconnected('disconnected'),
+        onWebSocketDone: () => _markDisconnected('connection closed'),
+        onStompError: (f) {
+          // STOMP escapes ':' in header values as '\c'.
+          lastError = (f.headers['message'] ?? f.body ?? 'STOMP error').replaceAll(r'\c', ':');
+          debugPrint('⚠️ STOMP ERROR: $lastError');
+          // A rejected token will not get better by retrying: stop and let
+          // the user log in again.
+          final e = lastError!.toLowerCase();
+          if (!isConnected && (e.contains('auth') || e.contains('token'))) {
+            _client?.deactivate();
+            _client = null;
+          }
           notifyListeners();
         },
-        onStompError: (f) => debugPrint('⚠️ STOMP ERROR: ${f.body}'),
-        onWebSocketError: (e) => debugPrint('⚠️ WS ERROR: $e'),
+        onWebSocketError: (e) {
+          lastError = 'Cannot reach ${AppConfig.serverHost}';
+          debugPrint('⚠️ WS ERROR: $e');
+          notifyListeners();
+        },
       ),
     );
     _client!.activate();
   }
 
-  void connectIfNeeded() {
-    // Needs a real token now; login screen must call connect(token, username: ...)
-    if (!isConnected) {
-      debugPrint('connectIfNeeded: not connected, login first');
+  /// Completes with true once connected (or false after [timeout]).
+  Future<bool> waitUntilConnected({Duration timeout = const Duration(seconds: 8)}) async {
+    if (isConnected) return true;
+    final c = Completer<bool>();
+    void listener() {
+      if (isConnected && !c.isCompleted) c.complete(true);
     }
+
+    addListener(listener);
+    final timer = Timer(timeout, () {
+      if (!c.isCompleted) c.complete(false);
+    });
+    final ok = await c.future;
+    timer.cancel();
+    removeListener(listener);
+    return ok;
+  }
+
+  /// Kept for older screens; the socket is opened by the login flow now.
+  void connectIfNeeded() {
+    if (!isConnected) debugPrint('connectIfNeeded: not connected (login opens the socket)');
+  }
+
+  void _markDisconnected(String why) {
+    if (!isConnected) return;
+    isConnected = false;
+    _subs.clear(); // server-side subscriptions die with the connection
+    debugPrint('❌ SOCKET $why');
+    notifyListeners();
   }
 
   void _onConnect(StompFrame frame) {
     isConnected = true;
-    debugPrint('✅ SOCKET CONNECTED');
+    lastError = null;
+    _subs.clear();
+    debugPrint('✅ SOCKET CONNECTED as $currentUsername');
 
     _sub('/user/queue/webrtc/sdp', (d) {
-      // server sets fromUser to the sender's username
-      final from = (d['fromUser'] ?? d['peerId'] ?? '').toString();
-      onSdpSignal?.call(from, (d['sdp'] ?? '').toString());
+      final from = (d['fromUser'] ?? '').toString();
+      final type = (d['type'] ?? '').toString();
+      onSdpSignal?.call(from, type, (d['sdp'] ?? '').toString());
     });
 
     _sub('/user/queue/webrtc/ice', (d) {
-      final from = (d['fromUser'] ?? d['peerId'] ?? '').toString();
-      // candidate may be a JSON string or a field; pass it through as string
-      final cand = d['candidate'];
+      final from = (d['fromUser'] ?? '').toString();
+      final idx = d['sdpMLineIndex'];
       onIceCandidate?.call(
-          from, cand is String ? cand : jsonEncode(cand));
+        from,
+        (d['candidate'] ?? '').toString(),
+        d['sdpMid']?.toString(),
+        idx is num ? idx.toInt() : int.tryParse('$idx'),
+      );
     });
 
     _sub('/user/queue/messages', (d) => onChatMessage?.call(d));
     _sub('/user/queue/invites', (d) => onInvite?.call(d));
+    _sub('/user/queue/room', (d) => onRoomEvent?.call(d));
 
-    if (currentGameCode != null) _subscribeLobby(currentGameCode!);
+    if (currentGameCode != null) _subscribeGame(currentGameCode!);
+
+    // Reconnect handling: put ourselves back in the room we were in.
+    if (_roomRequest != null && _roomAction != null) {
+      _send('/app/room/$_roomAction', _roomRequest!);
+    }
     notifyListeners();
   }
 
   void _sub(String dest, void Function(Map<String, dynamic>) handler) {
-    final unsub = _client!.subscribe(
+    if (_client == null || _subs.containsKey(dest)) return;
+    _subs[dest] = _client!.subscribe(
       destination: dest,
       callback: (frame) {
         if (frame.body == null) return;
@@ -103,66 +157,118 @@ class SocketService with ChangeNotifier {
         }
       },
     );
-    _subs.add(unsub);
   }
 
-  void _subscribeLobby(String gameCode) {
+  void _unsub(String dest) {
+    final u = _subs.remove(dest);
+    try {
+      u?.call();
+    } catch (_) {}
+  }
+
+  void _subscribeGame(String gameCode) {
+    _sub('/topic/room/$gameCode', (d) => onRoomEvent?.call(d));
     _sub('/topic/game/$gameCode', (d) => onGameInput?.call(d));
   }
 
   // ---------------- SEND ----------------
-  void _send(String dest, Map<String, dynamic> body) {
+  bool _send(String dest, Map<String, dynamic> body) {
     if (!isConnected || _client == null) {
       debugPrint('Not connected, dropped message to $dest');
-      return;
+      return false;
     }
     _client!.send(
       destination: dest,
       body: jsonEncode(body),
       headers: {'content-type': 'application/json'},
     );
+    return true;
   }
 
   void setGameCode(String gameCode) {
-    currentGameCode = gameCode;
-    if (isConnected) _subscribeLobby(gameCode);
+    final code = gameCode.trim().toUpperCase();
+    if (currentGameCode != null && currentGameCode != code) {
+      _unsub('/topic/room/$currentGameCode');
+      _unsub('/topic/game/$currentGameCode');
+    }
+    currentGameCode = code;
+    if (isConnected) _subscribeGame(code);
   }
 
-  void sendInput(String input) {
-    _send('/app/game/input', {
+  // ---- Rooms ----
+  /// Host: open the live room for a lobby created via REST.
+  void openRoom(String gameCode, int maxPlayers) {
+    setGameCode(gameCode);
+    _roomAction = 'open';
+    _roomRequest = {'gameCode': currentGameCode, 'maxPlayers': maxPlayers};
+    _send('/app/room/open', _roomRequest!);
+  }
+
+  /// Guest: join a room. The server answers on onRoomEvent with the slot
+  /// it assigned (or event == 'ERROR').
+  void joinRoom(String gameCode, {int? preferredSlot}) {
+    setGameCode(gameCode);
+    _roomAction = 'join';
+    _roomRequest = {
       'gameCode': currentGameCode,
-      'inputData': input,
-    });
+      if (preferredSlot != null) 'preferredSlot': preferredSlot,
+    };
+    _send('/app/room/join', _roomRequest!);
   }
 
-  // peerId = target player's USERNAME
-  void sendSdpSignal(String peerId, String sdp) {
+  /// Host only: remove a guest from the room.
+  void sendKick(String gameCode, String username) {
+    _send('/app/room/kick', {'gameCode': gameCode, 'username': username});
+  }
+
+  void leaveRoom() {
+    final code = currentGameCode;
+    if (code != null) {
+      _send('/app/room/leave', {'gameCode': code});
+      _unsub('/topic/room/$code');
+      _unsub('/topic/game/$code');
+    }
+    _roomRequest = null;
+    _roomAction = null;
+    currentGameCode = null;
+  }
+
+  // ---- Game ----
+  void sendInput(String input) {
+    _send('/app/game/input', {'gameCode': currentGameCode, 'inputData': input});
+  }
+
+  void sendSdpSignal(String peerId, String type, String sdp) {
     _send('/app/game/signal/sdp', {
+      'gameCode': currentGameCode,
       'peerId': peerId,
-      'toUser': peerId,
+      'type': type,
       'sdp': sdp,
     });
   }
 
-  void sendIceCandidate(String peerId, String candidate) {
+  void sendIceCandidate(String peerId, String candidate, String? sdpMid, int? sdpMLineIndex) {
     _send('/app/game/signal/ice', {
+      'gameCode': currentGameCode,
       'peerId': peerId,
-      'toUser': peerId,
       'candidate': candidate,
+      'sdpMid': sdpMid,
+      'sdpMLineIndex': sdpMLineIndex,
     });
   }
 
-  void sendChat(String toUser, String text) {
-    _send('/app/chat/send', {'to': toUser, 'text': text});
-  }
+  // ---- Social ----
+  bool sendChat(String toUser, String text) =>
+      _send('/app/chat/send', {'to': toUser, 'text': text});
 
   void sendInvite(String toUser, String gameCode) {
     _send('/app/game/invite', {'toUser': toUser, 'gameCode': gameCode});
   }
 
-  // ---------------- DISCONNECT ----------------
+  // ---------------- DISCONNECT (logout only) ----------------
   void disconnect() {
-    for (final u in _subs) {
+    leaveRoom();
+    for (final u in _subs.values) {
       try {
         u();
       } catch (_) {}
@@ -171,7 +277,7 @@ class SocketService with ChangeNotifier {
     _client?.deactivate();
     _client = null;
     isConnected = false;
-    currentGameCode = null;
+    currentUsername = null;
     notifyListeners();
   }
 }

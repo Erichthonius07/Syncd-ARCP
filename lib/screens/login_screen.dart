@@ -5,6 +5,8 @@ import '../widgets/neo_card.dart';
 import '../widgets/cyber_loader.dart';
 import '../theme.dart';
 import '../services/auth_service.dart';
+import '../services/session.dart';
+import '../config/app_config.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -36,11 +38,12 @@ class _LoginScreenState extends State<LoginScreen> {
     final authService = Provider.of<AuthService>(context, listen: false);
     String? error;
 
-    // Wait for animation
-    await Future.delayed(const Duration(milliseconds: 1500));
+    // Short pause so the loader animation is visible
+    await Future.delayed(const Duration(milliseconds: 400));
 
     if (_isRegistering) {
       error = await authService.register(username, password);
+      if (!mounted) return;
       if (error == null) {
         setState(() {
           _isRegistering = false;
@@ -57,6 +60,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (error == null) {
       if (mounted) {
+        startSession(context); // opens the STOMP socket + loads friends/chat/activity
         Navigator.pushReplacementNamed(context, '/home');
       }
     } else {
@@ -66,6 +70,33 @@ class _LoginScreenState extends State<LoginScreen> {
         );
         setState(() => _isLoading = false);
       }
+    }
+  }
+
+  Future<void> _editServer() async {
+    final controller = TextEditingController(text: AppConfig.serverHost);
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text("SERVER ADDRESS"),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text("Emulator: 10.0.2.2:8080\nPhone on Wi-Fi: <laptop LAN IP>:8080",
+                style: TextStyle(fontSize: 12)),
+            TextField(controller: controller, autofocus: true, keyboardType: TextInputType.url),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text("CANCEL")),
+          TextButton(onPressed: () => Navigator.pop(ctx, controller.text), child: const Text("SAVE")),
+        ],
+      ),
+    );
+    if (result != null) {
+      await AppConfig.setServerHost(result);
+      if (mounted) setState(() {});
     }
   }
 
@@ -192,6 +223,15 @@ class _LoginScreenState extends State<LoginScreen> {
                                   ),
                                 ),
                               ],
+                            ),
+                          ),
+
+                          const SizedBox(height: 16),
+                          GestureDetector(
+                            onTap: _editServer,
+                            child: Text(
+                              "SERVER: ${AppConfig.serverHost}  (tap to change)",
+                              style: TextStyle(fontSize: 11, color: questionColor, decoration: TextDecoration.underline),
                             ),
                           ),
 

@@ -1,5 +1,11 @@
 # Syncd-ARCP: Multi-Guest Implementation & Testing Guide
 
+> **Updated Nov 2026.** Peer IDs are now real usernames, guests are seated by
+> the server's room registry, and the guest sees only their own corner of the
+> host screen. The authoritative protocol is in [`docs/REALTIME.md`](docs/REALTIME.md)
+> and the phone test procedure in [`docs/TESTING.md`](docs/TESTING.md). Sections
+> below that disagree with those files are historical.
+
 ## Overview
 
 The Syncd-ARCP system supports **2-4 simultaneous devices** with flexible player count selection. The Host can choose 2, 3, or 4 players, and the system dynamically configures itself accordingly. This document covers the architecture, implementation details, and testing procedures.
@@ -104,10 +110,11 @@ messagingTemplate.convertAndSendToUser(targetPeerId, "/queue/webrtc/sdp", signal
 
 ### Peer Identification Scheme
 
-- **Host:** Uses username "host"
-- **Guest 1:** Uses peerId "guest_1"
-- **Guest 2:** Uses peerId "guest_2"
-- **Guest 3:** Uses peerId "guest_3"
+Every peer ID is the player's **real username** (the JWT subject). The server
+routes `/user/{name}/queue/...` by the authenticated username, so the old IDs
+`host` / `guest_1` reached nobody. The host is always slot **P1**; guests are
+seated in P2-P4 by the server (`/app/room/join`), and the host learns their
+usernames from the `/topic/room/{code}` events.
 
 ---
 
@@ -274,7 +281,10 @@ adb logcat | grep "Syncd\|WebRTC\|Socket"
 
 ### Performance Benchmarks
 
-Expected performance with proper setup:
+**These are targets, not measured results.** Record real numbers with the
+procedure in `docs/TESTING.md` (the guest HUD shows live round-trip latency).
+
+Target performance with proper setup:
 
 | Metric | Expected Value |
 |--------|-----------------|

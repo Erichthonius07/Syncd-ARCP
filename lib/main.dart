@@ -18,11 +18,23 @@ import 'services/friend_service.dart';
 import 'services/chat_service.dart';
 import 'services/activity_service.dart';
 import 'services/auth_service.dart';
-import 'services/socket_service.dart'; // This import is now used below
+import 'services/socket_service.dart';
+import 'services/session.dart';
+import 'config/app_config.dart';
+import 'screens/guest_lobby_screen.dart';
 
-void main() {
-  runApp(
-    MultiProvider(
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await AppConfig.load(); // server address saved from the login screen
+  openInvitedGame = (code) => appNavigatorKey.currentState?.push(
+        MaterialPageRoute(builder: (_) => GuestLobbyScreen(lobbyCode: code)),
+      );
+  runApp(buildApp());
+}
+
+/// All app-wide services + the app. Also used by the widget smoke test.
+Widget buildApp() {
+  return MultiProvider(
       providers: [
         // 1. Theme State
         ChangeNotifierProvider(create: (_) => ThemeProvider()),
@@ -37,8 +49,7 @@ void main() {
         ChangeNotifierProvider(create: (_) => SocketService()),
       ],
       child: const SyncApp(),
-    ),
-  );
+    );
 }
 
 class SyncApp extends StatelessWidget {
@@ -51,6 +62,8 @@ class SyncApp extends StatelessWidget {
     return MaterialApp(
       title: "Sync'd",
       debugShowCheckedModeBanner: false,
+      navigatorKey: appNavigatorKey,
+      scaffoldMessengerKey: appMessengerKey,
 
       // --- THEME SETUP ---
       themeMode: themeProvider.themeMode,

@@ -112,8 +112,8 @@ class FriendDetailScreen extends StatelessWidget {
                     GestureDetector(
                         onTap: () {
                           if (msgController.text.isNotEmpty) {
-                            // Pass "You" (or actual username) here
-                            chatService.sendMessage("GAMER_ONE", msgController.text);
+                            // Squad chats have no backend yet, so they stay on this device.
+                            chatService.sendMessage(friendName, msgController.text, localOnly: isSquad);
                             msgController.clear();
                           }
                         },

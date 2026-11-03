@@ -1,29 +1,30 @@
 package com.syncd.syncd_backend.dto;
 
 /**
- * Data Transfer Object (DTO) for a chat message sent over WebSocket.
+ * Chat message over WebSocket.
+ *
+ * Client -> server (/app/chat/send): { "to": "...", "text": "..." }
+ * Server -> recipient (/user/queue/messages): { "from", "to", "text", "timestamp" }
+ *
+ * "from" and "timestamp" are always set by the server from the authenticated
+ * session; anything the client puts there is overwritten.
  */
 public class ChatMessage {
 
-    private String to; // The username of the recipient
-    private String text; // The content of the message
-    // 'from' will be handled by the authenticated session, so we don't need it here.
+    private String from;
+    private String to;
+    private String text;
+    private String timestamp;
 
-    // --- Getters and Setters ---
+    public String getFrom() { return from; }
+    public void setFrom(String from) { this.from = from; }
 
-    public String getTo() {
-        return to;
-    }
+    public String getTo() { return to; }
+    public void setTo(String to) { this.to = to; }
 
-    public void setTo(String to) {
-        this.to = to;
-    }
+    public String getText() { return text; }
+    public void setText(String text) { this.text = text; }
 
-    public String getText() {
-        return text;
-    }
-
-    public void setText(String text) {
-        this.text = text;
-    }
+    public String getTimestamp() { return timestamp; }
+    public void setTimestamp(String timestamp) { this.timestamp = timestamp; }
 }

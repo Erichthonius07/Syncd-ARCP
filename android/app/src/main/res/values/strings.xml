@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_description">Lets Sync\'d guests tap their part of your screen while you host a game. It only performs taps and swipes sent by players in your game; it does not read your screen.</string>
+</resources>

@@ -197,4 +197,50 @@ class RealtimeEngineTest {
         host.disconnect();
         outsider.disconnect();
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void squadChatReachesEveryMemberAndIsStored() throws Exception {
+        String aToken = registerAndLogin("sqa");
+        String bToken = registerAndLogin("sqb");
+        String cToken = registerAndLogin("sqc");
+        String xToken = registerAndLogin("sqx");
+        for (String friend : List.of("sqb", "sqc")) {
+            rest.postForObject(base() + "/api/friends/add?sender=sqa&receiver=" + friend, null, Map.class);
+            List<Map<String, Object>> reqs = rest.getForObject(base() + "/api/friends/requests?username=" + friend, List.class);
+            rest.postForObject(base() + "/api/friends/accept/" + reqs.get(0).get("id"), null, Map.class);
+        }
+        HttpHeaders h = new HttpHeaders();
+        h.setContentType(MediaType.APPLICATION_JSON);
+        h.setBearerAuth(aToken);
+        Map<String, Object> squad = rest.postForObject(base() + "/api/squads",
+                new HttpEntity<>(Map.of("name", "Crew", "members", List.of("sqb", "sqc")), h), Map.class);
+        String chatId = "squad:" + squad.get("id");
+
+        StompSession a = connect(aToken);
+        StompSession b = connect(bToken);
+        StompSession c = connect(cToken);
+        StompSession x = connect(xToken);
+        BlockingQueue<Map<String, Object>> bq = subscribe(b, "/user/queue/messages");
+        BlockingQueue<Map<String, Object>> cq = subscribe(c, "/user/queue/messages");
+        BlockingQueue<Map<String, Object>> aq = subscribe(a, "/user/queue/messages");
+
+        a.send("/app/chat/send", Map.of("to", chatId, "text", "gg"));
+        for (BlockingQueue<Map<String, Object>> q : List.of(bq, cq)) {
+            Map<String, Object> m = poll(q);
+            assertEquals("sqa", m.get("from"));
+            assertEquals(chatId, m.get("to"));
+        }
+        x.send("/app/chat/send", Map.of("to", chatId, "text", "let me in"));
+        assertNull(aq.poll(700, TimeUnit.MILLISECONDS), "non-member must not reach the squad");
+
+        HttpHeaders hb = new HttpHeaders();
+        hb.setBearerAuth(bToken);
+        List<Map<String, Object>> history = rest.exchange(base() + "/api/squads/" + squad.get("id") + "/messages",
+                org.springframework.http.HttpMethod.GET, new HttpEntity<>(hb), List.class).getBody();
+        assertEquals(1, history.size());
+        assertEquals("gg", history.get(0).get("content"));
+
+        a.disconnect(); b.disconnect(); c.disconnect(); x.disconnect();
+    }
 }

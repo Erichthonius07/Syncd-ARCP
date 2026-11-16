@@ -6,9 +6,12 @@ import 'api_client.dart';
 class Friend {
   final String name;
   final bool isOnline;
-  String get avatar => _getAvatarForName(name);
 
-  Friend({required this.name, this.isOnline = false});
+  /// Icon the friend picked (from /api/users/avatars); null = derived from the name.
+  final String? chosenAvatar;
+  String get avatar => chosenAvatar ?? _getAvatarForName(name);
+
+  Friend({required this.name, this.isOnline = false, this.chosenAvatar});
 
   static String _getAvatarForName(String name) {
     final avatars = ["👾", "👽", "🤖", "💀", "🐱‍👤", "👺", "🤡", "👻", "🐉", "🦕", "🐺", "🐯", "🕹️", "🎲", "⚡", "🍄", "🍕", "🍔", "🚀", "🪐"];
@@ -63,8 +66,9 @@ class FriendService extends ChangeNotifier {
   List<Friend> _friends = [];
   List<FriendRequest> _friendRequests = [];
 
-  // Squads have no backend yet: kept on the device for this session.
-  final List<Squad> _squads = [];
+  // Squads come from /api/squads.
+  List<Squad> _squads = [];
+  Map<String, String> _avatars = {};
 
   Timer? _presenceTimer;
   String? lastError;
@@ -93,13 +97,14 @@ class FriendService extends ChangeNotifier {
         final sender = '${f['sender']}';
         names.add(sender == _currentUserName ? '${f['receiver']}' : sender);
       }
-      _friends = names.map((n) => Friend(name: n)).toList()..sort((a, b) => a.name.compareTo(b.name));
+      _friends = names.map((n) => Friend(name: n, chosenAvatar: _avatars[n])).toList()
+        ..sort((a, b) => a.name.compareTo(b.name));
       _friendRequests = requestsJson
           .map((r) => FriendRequest(name: '${r['sender']}', id: (r['id'] as num?)?.toInt()))
           .toList();
       lastError = null;
       notifyListeners();
-      await _refreshPresence();
+      await Future.wait([_refreshPresence(), loadSquads(), _loadAvatars()]);
     } catch (e) {
       lastError = '$e';
       debugPrint('Friends load failed: $e');
@@ -113,7 +118,9 @@ class FriendService extends ChangeNotifier {
     try {
       final r = await ApiClient.get('/api/presence', {'usernames': _friends.map((f) => f.name).join(',')});
       final online = (ApiClient.decode(r) as List<dynamic>).map((e) => '$e').toSet();
-      _friends = _friends.map((f) => Friend(name: f.name, isOnline: online.contains(f.name))).toList();
+      _friends = _friends
+          .map((f) => Friend(name: f.name, isOnline: online.contains(f.name), chosenAvatar: f.chosenAvatar))
+          .toList();
       notifyListeners();
     } catch (e) {
       debugPrint('Presence failed: $e');
@@ -138,17 +145,49 @@ class FriendService extends ChangeNotifier {
     return _mascots[index];
   }
 
-  void updateProfile(String newName) => updateName(newName);
-
-  void updateName(String newName) {
-    _currentUserName = newName;
-    _currentUserAvatar = _generateMascot(newName);
-    notifyListeners();
+  /// My icon + friends' icons, saved on the server (/api/users).
+  Future<void> _loadAvatars() async {
+    try {
+      final me = ApiClient.decode(await ApiClient.get('/api/users/me')) as Map<String, dynamic>;
+      final mine = me['avatar'];
+      if (mine is String && mine.isNotEmpty) _currentUserAvatar = mine;
+      if (_friends.isNotEmpty) {
+        final r = await ApiClient.get('/api/users/avatars', {'usernames': _friends.map((f) => f.name).join(',')});
+        _avatars = (ApiClient.decode(r) as Map<String, dynamic>).map((k, v) => MapEntry(k, '$v'));
+        _friends = _friends
+            .map((f) => Friend(name: f.name, isOnline: f.isOnline, chosenAvatar: _avatars[f.name]))
+            .toList();
+      }
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Avatars load failed: $e');
+    }
   }
 
-  void updateAvatar(String newAvatar) {
+  /// Returns null on success, or an error message.
+  Future<String?> updateAvatar(String newAvatar) async {
+    final before = _currentUserAvatar;
     _currentUserAvatar = newAvatar;
     notifyListeners();
+    try {
+      ApiClient.decode(await ApiClient.put('/api/users/me/avatar', json: {'avatar': newAvatar}));
+      return null;
+    } catch (e) {
+      _currentUserAvatar = before;
+      notifyListeners();
+      return 'Could not save icon: $e';
+    }
+  }
+
+  /// Returns null on success, or an error message.
+  Future<String?> changePassword(String current, String next) async {
+    try {
+      ApiClient.decode(await ApiClient.post('/api/users/me/password',
+          json: {'currentPassword': current, 'newPassword': next}));
+      return null;
+    } on ApiException catch (e) {
+      return _cleanError(e.message);
+    }
   }
 
   // Friend Actions
@@ -197,51 +236,96 @@ class FriendService extends ChangeNotifier {
     return m?.group(1) ?? body;
   }
 
-  // Squad Actions
-  void createSquad(String name, List<String> members) {
-    final newSquad = Squad(
-        id: DateTime.now().toString(),
-        name: name,
-        creatorName: _currentUserName,
-        memberNames: members
-    );
-    _squads.add(newSquad);
-    notifyListeners();
-  }
-
-  void addMemberToSquad(String squadId, String memberName) {
-    final squadIndex = _squads.indexWhere((s) => s.id == squadId);
-    if (squadIndex != -1) {
-      final oldSquad = _squads[squadIndex];
-      // MAX 4 CHECK
-      if (!oldSquad.memberNames.contains(memberName) && oldSquad.memberNames.length < 4) {
-        final newMembers = List<String>.from(oldSquad.memberNames)..add(memberName);
-        _squads[squadIndex] = Squad(
-            id: oldSquad.id, name: oldSquad.name, creatorName: oldSquad.creatorName, memberNames: newMembers
-        );
-        notifyListeners();
-      }
+  // Squad Actions (all saved on the server)
+  Future<void> loadSquads() async {
+    if (_currentUserName.isEmpty) return;
+    try {
+      final data = ApiClient.decode(await ApiClient.get('/api/squads')) as List<dynamic>;
+      _squads = data.map(_squadFromJson).toList();
+      notifyListeners();
+    } catch (e) {
+      debugPrint('Squads load failed: $e');
     }
   }
 
-  // Remove someone else (Kick)
-  void removeMember(String squadId, String memberName) {
-    final squadIndex = _squads.indexWhere((s) => s.id == squadId);
-    if (squadIndex != -1) {
-      final oldSquad = _squads[squadIndex];
-      final newMembers = List<String>.from(oldSquad.memberNames)..remove(memberName);
-
-      _squads[squadIndex] = Squad(
-          id: oldSquad.id, name: oldSquad.name, creatorName: oldSquad.creatorName, memberNames: newMembers
+  static Squad _squadFromJson(dynamic j) => Squad(
+        id: '${j['id']}',
+        name: '${j['name']}',
+        creatorName: '${j['creator']}',
+        memberNames: (j['members'] as List<dynamic>? ?? []).map((m) => '$m').toList(),
       );
+
+  Squad? squadById(String id) {
+    for (final s in _squads) {
+      if (s.id == id) return s;
+    }
+    return null;
+  }
+
+  void _putSquad(Squad squad) {
+    final i = _squads.indexWhere((s) => s.id == squad.id);
+    if (i == -1) {
+      _squads.add(squad);
+    } else {
+      _squads[i] = squad;
+    }
+    notifyListeners();
+  }
+
+  /// [members] are friends' usernames (you are added automatically).
+  /// Returns null on success, or an error message.
+  Future<String?> createSquad(String name, List<String> members) async {
+    try {
+      final j = ApiClient.decode(await ApiClient.post('/api/squads', json: {'name': name, 'members': members}));
+      _putSquad(_squadFromJson(j));
+      return null;
+    } on ApiException catch (e) {
+      return _cleanError(e.message);
+    }
+  }
+
+  Future<String?> addMemberToSquad(String squadId, String memberName) async {
+    try {
+      final j = ApiClient.decode(
+          await ApiClient.post('/api/squads/$squadId/members', json: {'username': memberName}));
+      _putSquad(_squadFromJson(j));
+      return null;
+    } on ApiException catch (e) {
+      return _cleanError(e.message);
+    }
+  }
+
+  /// Creator removes someone else (kick).
+  Future<String?> removeMember(String squadId, String memberName) async {
+    try {
+      ApiClient.decode(await ApiClient.delete(
+          '/api/squads/$squadId/members/${Uri.encodeComponent(memberName)}'));
+      await loadSquads();
+      return null;
+    } on ApiException catch (e) {
+      return _cleanError(e.message);
+    }
+  }
+
+  /// Creator deletes the squad for everyone.
+  Future<String?> disbandSquad(String squadId) async {
+    try {
+      ApiClient.decode(await ApiClient.delete('/api/squads/$squadId'));
+      _squads.removeWhere((s) => s.id == squadId);
+      notifyListeners();
+      return null;
+    } on ApiException catch (e) {
+      return _cleanError(e.message);
+    }
+  }
+
+  /// Leave the squad yourself.
+  Future<String?> leaveSquad(String squadId) async {
+    final error = await removeMember(squadId, _currentUserName);
+    if (error == null) {
+      _squads.removeWhere((s) => s.id == squadId);
       notifyListeners();
     }
-  }
-
-  // NEW: LEAVE SQUAD (Self)
-  // Removes the squad from your view entirely
-  void leaveSquad(String squadId) {
-    _squads.removeWhere((s) => s.id == squadId);
-    notifyListeners();
+    return error;
   }
 }

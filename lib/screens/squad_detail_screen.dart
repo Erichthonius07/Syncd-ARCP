@@ -4,15 +4,25 @@ import '../services/friend_service.dart';
 import '../widgets/dot_grid_background.dart';
 import '../widgets/neo_card.dart';
 import '../theme.dart';
+import 'game_selection_screen.dart';
 
 class SquadDetailScreen extends StatelessWidget {
-  final Squad squad;
+  final Squad initialSquad;
 
-  const SquadDetailScreen({super.key, required this.squad});
+  const SquadDetailScreen({super.key, required Squad squad}) : initialSquad = squad;
+
+  static void _report(BuildContext context, String? error, String ok) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: error == null ? null : Colors.red,
+      content: Text(error ?? ok),
+    ));
+  }
 
   @override
   Widget build(BuildContext context) {
     final friendService = Provider.of<FriendService>(context);
+    // Always show the server's latest copy (after add / kick).
+    final squad = friendService.squadById(initialSquad.id) ?? initialSquad;
     final isCreator = squad.creatorName == friendService.currentUserName;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -63,17 +73,18 @@ class SquadDetailScreen extends StatelessWidget {
                       child: NeoCard(
                         color: AppTheme.hotPink,
                         isButton: true,
-                        onTap: () {
-                          // 1. Perform Logic
-                          friendService.leaveSquad(squad.id);
-                          // 2. Close Dialog
+                        onTap: () async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          final navigator = Navigator.of(context);
                           Navigator.pop(ctx);
-                          // 3. Close Screen (Go back to Home)
-                          Navigator.pop(context);
-
-                          ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text("You left the squad."))
-                          );
+                          final error = isCreator
+                              ? await friendService.disbandSquad(squad.id)
+                              : await friendService.leaveSquad(squad.id);
+                          messenger.showSnackBar(SnackBar(
+                            backgroundColor: error == null ? null : Colors.red,
+                            content: Text(error ?? (isCreator ? "Squad disbanded." : "You left the squad.")),
+                          ));
+                          if (error == null) navigator.pop();
                         },
                         child: const Center(
                             child: Text("CONFIRM", style: TextStyle(fontFamily: 'Pixer', fontSize: 18, color: Colors.white))
@@ -116,12 +127,35 @@ class SquadDetailScreen extends StatelessWidget {
                 ),
                 const SizedBox(height: 30),
 
-                // Add Member Button (HIDDEN IF FULL)
-                if (squad.memberNames.length < 4)
+                // Play: pick a game, host it, invite everyone in the squad
+                NeoCard(
+                  color: AppTheme.cyberYellow,
+                  isButton: true,
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => GameSelectionScreen(
+                        invite: squad.memberNames.where((m) => m != friendService.currentUserName).toList(),
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(Icons.play_arrow, color: Colors.black),
+                      const SizedBox(width: 12),
+                      Text("PLAY WITH SQUAD", style: Theme.of(context).textTheme.bodyLarge!.copyWith(color: Colors.black)),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // Add Member Button (creator only, hidden if full)
+                if (isCreator && squad.memberNames.length < 4)
                   NeoCard(
                     color: AppTheme.matrixGreen,
                     isButton: true,
-                    onTap: () => _showAddMemberDialog(context, friendService),
+                    onTap: () => _showAddMemberDialog(context, friendService, squad),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -165,9 +199,9 @@ class SquadDetailScreen extends StatelessWidget {
                               // Kick Button
                               if (isCreator && !isMe)
                                 GestureDetector(
-                                  onTap: () {
-                                    friendService.removeMember(squad.id, member);
-                                    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Kicked $member")));
+                                  onTap: () async {
+                                    final error = await friendService.removeMember(squad.id, member);
+                                    if (context.mounted) _report(context, error, "Kicked $member");
                                   },
                                   child: Container(
                                     padding: const EdgeInsets.all(8),
@@ -205,20 +239,24 @@ class SquadDetailScreen extends StatelessWidget {
     );
   }
 
-  void _showAddMemberDialog(BuildContext context, FriendService service) {
-    // Same as before, just lists friends not in squad
+  void _showAddMemberDialog(BuildContext context, FriendService service, Squad squad) {
+    final candidates = service.friends.where((f) => !squad.memberNames.contains(f.name)).toList();
     showDialog(
       context: context,
-      builder: (context) => SimpleDialog(
+      builder: (dialogContext) => SimpleDialog(
         title: const Text("ADD FRIEND", style: TextStyle(fontFamily: 'Pixer')),
-        children: service.friends.where((f) => !squad.memberNames.contains(f.name)).map((f) => SimpleDialogOption(
-          child: Text(f.name),
-          onPressed: () {
-            service.addMemberToSquad(squad.id, f.name);
-            Navigator.pop(context);
-            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Added ${f.name}")));
-          },
-        )).toList(),
+        children: [
+          if (candidates.isEmpty)
+            const Padding(padding: EdgeInsets.all(16), child: Text("All your friends are already in this squad.")),
+          ...candidates.map((f) => SimpleDialogOption(
+                child: Text("${f.avatar}  ${f.name}"),
+                onPressed: () async {
+                  Navigator.pop(dialogContext);
+                  final error = await service.addMemberToSquad(squad.id, f.name);
+                  if (context.mounted) _report(context, error, "Added ${f.name}");
+                },
+              )),
+        ],
       ),
     );
   }

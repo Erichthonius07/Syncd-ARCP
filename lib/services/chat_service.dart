@@ -11,11 +11,17 @@ class Message {
 }
 
 /// Chat: history from GET /api/chat/{friend}, live messages over STOMP.
+///
+/// Squad group chats use the key `squad:<id>` (history from
+/// GET /api/squads/{id}/messages, sent to every member by the server).
 class ChatService extends ChangeNotifier {
   String? _me;
   SocketService? _socket;
 
-  /// friend -> messages, NEWEST FIRST (the chat ListView is reversed).
+  static const squadPrefix = 'squad:';
+  static String squadChatId(String squadId) => '$squadPrefix$squadId';
+
+  /// friend (or `squad:<id>`) -> messages, NEWEST FIRST (the chat ListView is reversed).
   final Map<String, List<Message>> _conversations = {};
   final Set<String> _loading = {};
 
@@ -45,8 +51,9 @@ class ChatService extends ChangeNotifier {
     if (_me == null) return;
     _loading.add(friend);
     try {
-      final r = await ApiClient.get(
-          '/api/chat/${Uri.encodeComponent(friend)}', {'loggedInUsername': _me});
+      final r = friend.startsWith(squadPrefix)
+          ? await ApiClient.get('/api/squads/${friend.substring(squadPrefix.length)}/messages')
+          : await ApiClient.get('/api/chat/${Uri.encodeComponent(friend)}', {'loggedInUsername': _me});
       final data = ApiClient.decode(r) as List<dynamic>;
       final history = data.map((m) {
         final sender = (m['senderUsername'] ?? '').toString();
@@ -70,23 +77,23 @@ class ChatService extends ChangeNotifier {
   void _onIncoming(Map<String, dynamic> data) {
     final from = (data['from'] ?? '').toString();
     if (from.isEmpty) return;
+    final to = (data['to'] ?? '').toString();
+    final key = to.startsWith(squadPrefix) ? to : from;
     _conversations
-        .putIfAbsent(from, () => [])
+        .putIfAbsent(key, () => [])
         .insert(0, Message(text: (data['text'] ?? '').toString(), isMe: false, senderName: from));
     notifyListeners();
   }
 
-  /// [localOnly] is for squad chats, which have no backend yet.
-  void sendMessage(String to, String text, {bool localOnly = false}) {
+  /// [to] is a username or a squad chat id (`squad:<id>`).
+  void sendMessage(String to, String text) {
     final trimmed = text.trim();
     if (trimmed.isEmpty) return;
     _conversations
         .putIfAbsent(to, () => [])
         .insert(0, Message(text: trimmed, isMe: true, senderName: _me ?? 'You'));
     notifyListeners();
-    if (!localOnly) {
-      final sent = _socket?.sendChat(to, trimmed) ?? false;
-      if (!sent) debugPrint('Chat not sent: socket offline');
-    }
+    final sent = _socket?.sendChat(to, trimmed) ?? false;
+    if (!sent) debugPrint('Chat not sent: socket offline');
   }
 }

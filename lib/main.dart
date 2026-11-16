@@ -17,15 +17,18 @@ import 'screens/controller_screen.dart';
 import 'services/friend_service.dart';
 import 'services/chat_service.dart';
 import 'services/activity_service.dart';
+import 'services/game_service.dart';
 import 'services/auth_service.dart';
 import 'services/socket_service.dart';
 import 'services/session.dart';
 import 'config/app_config.dart';
+import 'config/app_settings.dart';
 import 'screens/guest_lobby_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await AppConfig.load(); // server address saved from the login screen
+  await AppSettings.load(); // Settings screen toggles
   openInvitedGame = (code) => appNavigatorKey.currentState?.push(
         MaterialPageRoute(builder: (_) => GuestLobbyScreen(lobbyCode: code)),
       );
@@ -44,6 +47,7 @@ Widget buildApp() {
         ChangeNotifierProvider(create: (_) => FriendService()),
         ChangeNotifierProvider(create: (_) => ChatService()),
         ChangeNotifierProvider(create: (_) => ActivityService()),
+        ChangeNotifierProvider(create: (_) => GameService()),
 
         // 3. Backend Services (This fixes the "Unused Import" AND the "Red Screen")
         ChangeNotifierProvider(create: (_) => SocketService()),
@@ -85,7 +89,8 @@ class SyncApp extends StatelessWidget {
             return MaterialPageRoute(
                 builder: (_) => FriendDetailScreen(
                     friendName: args['name'],
-                    isSquad: args['isSquad'] ?? false
+                    isSquad: args['isSquad'] ?? false,
+                    chatId: args['chatId'] as String?,
                 )
             );
           }

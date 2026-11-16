@@ -12,6 +12,7 @@ import '../services/activity_service.dart';
 import '../services/api_client.dart';
 import '../services/auth_service.dart';
 import '../services/friend_service.dart';
+import '../services/game_service.dart';
 import '../services/socket_service.dart';
 import '../services/webrtc_service.dart';
 import '../services/accessibility_service.dart';
@@ -23,7 +24,11 @@ class HostScreen extends StatefulWidget {
   final List<String>? initialPlayers;
   final String? gameCode;
 
-  const HostScreen({super.key, this.initialPlayers, this.gameCode});
+  /// Game picked from the library; opened on this phone once streaming starts.
+  final String? gamePackage;
+  final String? gameName;
+
+  const HostScreen({super.key, this.initialPlayers, this.gameCode, this.gamePackage, this.gameName});
 
   @override
   State<HostScreen> createState() => _HostScreenState();
@@ -101,9 +106,11 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
 
     _checkAccessibilityPermission();
 
-    // Started from a squad: 4-player room, invite everyone.
-    if (widget.initialPlayers != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _startGame(4));
+    // Started from a squad: room sized for the squad, invite everyone.
+    final invitees = widget.initialPlayers;
+    if (invitees != null && invitees.isNotEmpty) {
+      final count = (invitees.where((p) => p != myUsername).length + 1).clamp(2, 4);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _startGame(count));
     }
   }
 
@@ -136,7 +143,8 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
       }
       socketService.openRoom(code, playerCount, layout: cornersLayout ? 'corners' : 'auto');
       if (!mounted) return;
-      Provider.of<ActivityService>(context, listen: false).log("Hosted game $code");
+      Provider.of<ActivityService>(context, listen: false)
+          .log(widget.gameName == null ? "Hosted game $code" : "Hosted ${widget.gameName} ($code)");
 
       for (final friend in widget.initialPlayers ?? const <String>[]) {
         if (friend != myUsername) socketService.sendInvite(friend, code);
@@ -342,14 +350,29 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
         isStreamingActive = true;
         connectionStatus = "STREAMING";
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text("Stream started. Switch to your game now.")));
+      if (widget.gamePackage != null) {
+        await _openGame();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text("Stream started. Switch to your game now.")));
+      }
     } catch (e) {
       debugPrint('Error starting stream: $e');
       if (!mounted) return;
       setState(() => connectionStatus = "ERROR");
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text("Error: $e")));
     }
+  }
+
+  /// Brings the picked game to the front; the stream keeps running behind it.
+  Future<void> _openGame() async {
+    final pkg = widget.gamePackage;
+    if (pkg == null) return;
+    final ok = await GameService.launch(pkg);
+    if (!mounted || ok) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        backgroundColor: Colors.red,
+        content: Text("Couldn't open ${widget.gameName ?? pkg}. Is it installed?")));
   }
 
   @override
@@ -527,7 +550,32 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
                   ),
                 ),
 
-                const SizedBox(height: 40),
+                if (widget.gameName != null) ...[
+                  const SizedBox(height: 16),
+                  NeoCard(
+                    color: colors.surface,
+                    onTap: isStreamingActive ? _openGame : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.sports_esports, color: iconColor),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Text(widget.gameName!.toUpperCase(),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontFamily: 'Pixer', fontSize: 14, color: textColor)),
+                          ),
+                          Text(isStreamingActive ? "OPEN GAME" : "OPENS WHEN STREAM STARTS",
+                              style: Theme.of(context).textTheme.labelSmall),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ] else
+                  const SizedBox(height: 40),
                 Text("SQUAD (${players.length}/$maxPlayerCount)", style: Theme.of(context).textTheme.displaySmall),
                 const SizedBox(height: 16),
 

@@ -1,8 +1,10 @@
 package com.syncd.syncd_backend.controller;
 
 import com.syncd.syncd_backend.dto.*;
+import com.syncd.syncd_backend.model.Squad;
 import com.syncd.syncd_backend.realtime.Room;
 import com.syncd.syncd_backend.realtime.RoomRegistry;
+import com.syncd.syncd_backend.repository.SquadRepository;
 import com.syncd.syncd_backend.service.ChatService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,6 +47,9 @@ public class GameController {
     @Autowired
     private RoomRegistry rooms;
 
+    @Autowired
+    private SquadRepository squadRepository;
+
     // --- 1. REAL-TIME CHAT ---
     @MessageMapping("/chat/send")
     public void sendChatMessage(@Payload ChatMessage chatMessage, Principal principal) {
@@ -54,14 +59,40 @@ public class GameController {
         if (to == null || to.isBlank() || text == null || text.isBlank()) return;
         if (text.length() > MAX_CHAT_LENGTH) text = text.substring(0, MAX_CHAT_LENGTH);
 
-        chatService.saveMessage(fromUser, to, text);
-
         ChatMessage out = new ChatMessage();
         out.setFrom(fromUser);
         out.setTo(to);
         out.setText(text);
         out.setTimestamp(LocalDateTime.now().toString());
+
+        // Squad group chat: to = "squad:<id>", delivered to every other member.
+        if (to.startsWith(SQUAD_PREFIX)) {
+            Squad squad = squadOf(to);
+            if (squad == null || !squad.getMembers().contains(fromUser)) {
+                log.warn("Dropped squad message from {} to {} (not a member)", fromUser, to);
+                return;
+            }
+            chatService.saveMessage(fromUser, to, text);
+            for (String member : squad.getMembers()) {
+                if (!member.equals(fromUser)) {
+                    messagingTemplate.convertAndSendToUser(member, "/queue/messages", out);
+                }
+            }
+            return;
+        }
+
+        chatService.saveMessage(fromUser, to, text);
         messagingTemplate.convertAndSendToUser(to, "/queue/messages", out);
+    }
+
+    public static final String SQUAD_PREFIX = "squad:";
+
+    private Squad squadOf(String to) {
+        try {
+            return squadRepository.findById(Long.parseLong(to.substring(SQUAD_PREFIX.length()))).orElse(null);
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     // --- 2. ROOMS (live lobby: who is in, which slot) ---

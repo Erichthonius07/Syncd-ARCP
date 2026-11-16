@@ -9,7 +9,12 @@ class FriendDetailScreen extends StatelessWidget {
   final String friendName;
   final bool isSquad;
 
-  const FriendDetailScreen({super.key, required this.friendName, this.isSquad = false});
+  /// Conversation key: the friend's username, or `squad:<id>` for a squad.
+  final String? chatId;
+
+  const FriendDetailScreen({super.key, required this.friendName, this.isSquad = false, this.chatId});
+
+  String get _chatKey => chatId ?? friendName;
 
   bool _isOnlyEmoji(String text) {
     if (text.isEmpty) return false;
@@ -20,7 +25,7 @@ class FriendDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chatService = Provider.of<ChatService>(context);
-    final messages = chatService.getConversation(friendName);
+    final messages = chatService.getConversation(_chatKey);
     final TextEditingController msgController = TextEditingController();
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
@@ -112,8 +117,7 @@ class FriendDetailScreen extends StatelessWidget {
                     GestureDetector(
                         onTap: () {
                           if (msgController.text.isNotEmpty) {
-                            // Squad chats have no backend yet, so they stay on this device.
-                            chatService.sendMessage(friendName, msgController.text, localOnly: isSquad);
+                            chatService.sendMessage(_chatKey, msgController.text);
                             msgController.clear();
                           }
                         },

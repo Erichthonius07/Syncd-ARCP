@@ -39,6 +39,10 @@ class ApiClient {
       _wrap(http.post(uri(path, query),
           headers: _headers(json: json != null), body: json == null ? null : jsonEncode(json)));
 
+  static Future<http.Response> put(String path, {Map<String, dynamic>? query, Object? json}) =>
+      _wrap(http.put(uri(path, query),
+          headers: _headers(json: json != null), body: json == null ? null : jsonEncode(json)));
+
   static Future<http.Response> delete(String path, [Map<String, dynamic>? query]) =>
       _wrap(http.delete(uri(path, query), headers: _headers()));
 

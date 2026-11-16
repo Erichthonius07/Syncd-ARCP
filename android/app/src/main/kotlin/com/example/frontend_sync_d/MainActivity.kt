@@ -64,6 +64,29 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "isAccessibilityServiceEnabled" -> result.success(isAccessibilityServiceEnabled())
+                // Game library: installed launchable apps (games first) and launching one.
+                "listApps" -> {
+                    val appContext = applicationContext
+                    Thread {
+                        val apps = try {
+                            AppScanner.scan(appContext)
+                        } catch (e: Exception) {
+                            null
+                        }
+                        runOnUiThread {
+                            if (apps == null) result.error("SCAN_FAILED", "Could not list apps", null)
+                            else result.success(apps)
+                        }
+                    }.start()
+                }
+                "launchApp" -> {
+                    val pkg = call.argument<String>("packageName")
+                    result.success(pkg != null && AppScanner.launch(this, pkg))
+                }
+                "isAppInstalled" -> {
+                    val pkg = call.argument<String>("packageName")
+                    result.success(pkg != null && AppScanner.isInstalled(this, pkg))
+                }
                 else -> result.notImplemented()
             }
         }

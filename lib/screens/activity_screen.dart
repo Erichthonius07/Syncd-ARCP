@@ -63,7 +63,7 @@ class ActivityScreen extends StatelessWidget {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(item.text, style: textTheme.bodyMedium), // Fixed
-                                    Text("Just now", style: textTheme.labelSmall), // Fixed
+                                    Text(_timeAgo(item.timestamp), style: textTheme.labelSmall),
                                   ],
                                 ),
                               ),
@@ -80,6 +80,15 @@ class ActivityScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  static String _timeAgo(DateTime t) {
+    final d = DateTime.now().difference(t);
+    if (d.inSeconds < 60) return "Just now";
+    if (d.inMinutes < 60) return "${d.inMinutes} min ago";
+    if (d.inHours < 24) return "${d.inHours} h ago";
+    if (d.inDays < 7) return "${d.inDays} d ago";
+    return "${t.day}/${t.month}/${t.year}";
   }
 
   IconData _getIconForType(ActivityType type) {

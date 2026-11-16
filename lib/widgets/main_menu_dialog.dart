@@ -141,67 +141,69 @@ class MainMenuDialog extends StatelessWidget {
   }
 
   void _showEditProfileDialog(BuildContext context, FriendService service) {
-    final TextEditingController controller = TextEditingController(text: service.currentUserName);
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     showDialog(
         context: context,
         builder: (ctx) => Dialog(
           backgroundColor: Colors.transparent,
-          child: NeoCard(
-            color: Theme.of(context).scaffoldBackgroundColor,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text("EDIT PROFILE", style: Theme.of(context).textTheme.displayMedium!.copyWith(fontSize: 24)),
-                const SizedBox(height: 16),
-
-                NeoCard(
-                  color: Theme.of(context).cardColor,
-                  child: TextField(
-                    controller: controller,
-                    style: Theme.of(context).textTheme.bodyLarge,
-                    decoration: const InputDecoration(hintText: "Enter new name", border: InputBorder.none),
-                  ),
+          child: Consumer<FriendService>(
+            builder: (ctx, service, _) => NeoCard(
+              color: Theme.of(context).scaffoldBackgroundColor,
+              child: Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text("EDIT PROFILE", style: Theme.of(context).textTheme.displayMedium!.copyWith(fontSize: 24)),
+                    const SizedBox(height: 12),
+                    // The username is your login, so it can't be changed here.
+                    Text(service.currentUserName, style: Theme.of(context).textTheme.bodyLarge),
+                    const SizedBox(height: 20),
+                    Align(alignment: Alignment.centerLeft, child: Text("CHOOSE ICON", style: Theme.of(context).textTheme.labelSmall)),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 160,
+                      child: GridView.builder(
+                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 5, mainAxisSpacing: 8, crossAxisSpacing: 8),
+                        itemCount: service.availableAvatars.length,
+                        itemBuilder: (_, index) {
+                          final avatar = service.availableAvatars[index];
+                          final isSelected = service.currentUserAvatar == avatar;
+                          return GestureDetector(
+                            onTap: () async {
+                              final error = await service.updateAvatar(avatar);
+                              if (error != null && ctx.mounted) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                    SnackBar(backgroundColor: Colors.red, content: Text(error)));
+                              }
+                            },
+                            child: Container(
+                              decoration: BoxDecoration(
+                                color: isSelected ? AppTheme.cyberYellow : Theme.of(context).cardColor,
+                                border: Border.all(width: 2, color: isDark ? Colors.white : Colors.black),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Center(child: Text(avatar, style: const TextStyle(fontSize: 20))),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    NeoCard(
+                      color: AppTheme.matrixGreen,
+                      isButton: true,
+                      onTap: () => Navigator.pop(ctx),
+                      child: const Center(
+                          child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: 8),
+                        child: Text("DONE", style: TextStyle(fontFamily: 'Pixer', fontSize: 18, color: Colors.black)),
+                      )),
+                    )
+                  ],
                 ),
-
-                const SizedBox(height: 20),
-                Align(alignment: Alignment.centerLeft, child: Text("CHOOSE ICON", style: Theme.of(context).textTheme.labelSmall)),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 120,
-                  child: GridView.builder(
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 5, mainAxisSpacing: 8, crossAxisSpacing: 8),
-                    itemCount: service.availableAvatars.length,
-                    itemBuilder: (ctx, index) {
-                      final avatar = service.availableAvatars[index];
-                      final isSelected = service.currentUserAvatar == avatar;
-                      return GestureDetector(
-                        onTap: () => service.updateAvatar(avatar),
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: isSelected ? AppTheme.cyberYellow : Theme.of(context).cardColor,
-                            border: Border.all(width: 2, color: isDark ? Colors.white : Colors.black),
-                            borderRadius: BorderRadius.circular(8),
-                          ),
-                          child: Center(child: Text(avatar, style: const TextStyle(fontSize: 20))),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-
-                const SizedBox(height: 16),
-                NeoCard(
-                  color: AppTheme.matrixGreen,
-                  isButton: true,
-                  onTap: () {
-                    if (controller.text.isNotEmpty) service.updateName(controller.text);
-                    Navigator.pop(ctx);
-                  },
-                  child: const Center(child: Text("SAVE", style: TextStyle(fontFamily: 'Pixer', fontSize: 18, color: Colors.black))),
-                )
-              ],
+              ),
             ),
           ),
         )

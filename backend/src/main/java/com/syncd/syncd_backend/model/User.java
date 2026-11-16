@@ -14,6 +14,8 @@ public class User {
     private String email;
     @Column(nullable = false)
     private String password;
+    // Emoji icon picked in the app (null = app shows a default derived from the name).
+    private String avatar;
 
     // --- Constructors ---
     public User() {}
@@ -34,6 +36,8 @@ public class User {
 
     public String getPassword() { return password; }
 
+    public String getAvatar() { return avatar; }
+
     // --- Setters ---
     public void setId(Long id) { this.id = id; }
 
@@ -42,4 +46,6 @@ public class User {
     public void setEmail(String email) { this.email = email; }
 
     public void setPassword(String password) { this.password = password; }
+
+    public void setAvatar(String avatar) { this.avatar = avatar; }
 }

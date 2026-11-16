@@ -468,7 +468,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         onTap: () => Navigator.pushNamed(
                             context,
                             '/chat',
-                            arguments: {'name': squad.name, 'isSquad': true}
+                            arguments: {'name': squad.name, 'isSquad': true, 'chatId': 'squad:${squad.id}'}
                         ),
                         child: Icon(Icons.message, size: 16, color: colors.accentIcon)
                     )

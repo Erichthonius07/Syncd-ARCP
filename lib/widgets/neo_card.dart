@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme.dart';
+import '../config/app_settings.dart';
 
 class NeoCard extends StatefulWidget {
   final Widget child;
@@ -35,7 +36,7 @@ class _NeoCardState extends State<NeoCard> {
 
     return GestureDetector(
       onTapDown: (_) {
-        if (widget.onTap != null) HapticFeedback.lightImpact();
+        if (widget.onTap != null && AppSettings.haptics) HapticFeedback.lightImpact();
         setState(() => _isPressed = true);
       },
       onTapUp: (_) => setState(() => _isPressed = false),

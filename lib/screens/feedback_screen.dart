@@ -1,10 +1,43 @@
 import 'package:flutter/material.dart';
+import '../services/feedback_service.dart';
 import '../widgets/dot_grid_background.dart';
 import '../widgets/neo_card.dart';
 import '../theme.dart';
 
-class FeedbackScreen extends StatelessWidget {
+class FeedbackScreen extends StatefulWidget {
   const FeedbackScreen({super.key});
+
+  @override
+  State<FeedbackScreen> createState() => _FeedbackScreenState();
+}
+
+class _FeedbackScreenState extends State<FeedbackScreen> {
+  int _rating = 0;
+  bool _sending = false;
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    if (_rating == 0 && _text.text.trim().isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text("Tap the stars or write something first")));
+      return;
+    }
+    setState(() => _sending = true);
+    final error = await FeedbackService.send(
+        kind: 'FEEDBACK', rating: _rating == 0 ? null : _rating, message: _text.text.trim());
+    if (!mounted) return;
+    setState(() => _sending = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      backgroundColor: error == null ? null : Colors.red,
+      content: Text(error ?? "Feedback received. Thank you!"),
+    ));
+    if (error == null) Navigator.pop(context);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -27,53 +60,54 @@ class FeedbackScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 40),
-
-                // Rating
-                const Center( // Added const
+                Center(
                   child: NeoCard(
                     color: AppTheme.cyberYellow,
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [ // Removed const from list, added to items implicitly
-                        Icon(Icons.star, size: 40, color: Colors.black),
-                        Icon(Icons.star, size: 40, color: Colors.black),
-                        Icon(Icons.star, size: 40, color: Colors.black),
-                        Icon(Icons.star, size: 40, color: Colors.black),
-                        Icon(Icons.star_border, size: 40, color: Colors.black),
-                      ],
+                      children: List.generate(5, (i) {
+                        final star = i + 1;
+                        return IconButton(
+                          iconSize: 40,
+                          onPressed: () => setState(() => _rating = star),
+                          icon: Icon(star <= _rating ? Icons.star : Icons.star_border, color: Colors.black),
+                        );
+                      }),
                     ),
                   ),
                 ),
-
                 const SizedBox(height: 30),
                 const Text("YOUR THOUGHTS?", style: TextStyle(fontFamily: 'Pixer', fontSize: 18)),
                 const SizedBox(height: 8),
-
-                const Expanded( // Added const
+                Expanded(
                   child: NeoCard(
                     color: Colors.white,
-                    child: TextField(
-                      maxLines: null,
-                      decoration: InputDecoration(
-                        hintText: "We love hearing from you...",
-                        border: InputBorder.none,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: TextField(
+                        controller: _text,
+                        maxLines: null,
+                        maxLength: 4000,
+                        style: const TextStyle(color: Colors.black),
+                        decoration: const InputDecoration(
+                          hintText: "We love hearing from you...",
+                          border: InputBorder.none,
+                        ),
                       ),
                     ),
                   ),
                 ),
                 const SizedBox(height: 20),
-
                 NeoCard(
                   color: AppTheme.electricBlue,
                   isButton: true,
-                  onTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text("Feedback Received!")),
-                    );
-                    Navigator.pop(context);
-                  },
-                  child: const Center(
-                    child: Text("SUBMIT", style: TextStyle(fontFamily: 'Pixer', fontSize: 24)),
+                  onTap: _sending ? null : _submit,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(_sending ? "SENDING..." : "SUBMIT",
+                          style: const TextStyle(fontFamily: 'Pixer', fontSize: 24)),
+                    ),
                   ),
                 ),
               ],

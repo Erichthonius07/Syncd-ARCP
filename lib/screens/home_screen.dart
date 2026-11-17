@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/friend_service.dart';
+import '../services/notification_center.dart';
+import '../services/socket_service.dart';
 import '../widgets/neo_card.dart';
 import '../widgets/dot_grid_background.dart';
 import '../widgets/main_menu_dialog.dart';
@@ -11,6 +13,7 @@ import 'friends_management_screen.dart';
 import 'game_selection_screen.dart';
 import 'squad_detail_screen.dart';
 import 'my_games_screen.dart';
+import 'api_check_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -26,7 +29,9 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final friendService = Provider.of<FriendService>(context);
-    final hasInvites = friendService.friendRequests.isNotEmpty;
+    final center = Provider.of<NotificationCenter>(context);
+    final socket = Provider.of<SocketService>(context);
+    final hasInvites = friendService.friendRequests.isNotEmpty || center.invites.isNotEmpty;
 
     // Get Semantic Palette (Handles Light/Dark mode automatically)
     final colors = AppTheme.c(context);
@@ -37,6 +42,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final iconColor = Theme.of(context).iconTheme.color;
 
     return Scaffold(
+      // Dialogs (add friend, new squad) handle the keyboard themselves; letting
+      // the home layout shrink made it overflow behind them.
+      resizeToAvoidBottomInset: false,
       body: DotGridBackground(
         child: SafeArea(
           child: Column(
@@ -84,15 +92,29 @@ class _HomeScreenState extends State<HomeScreen> {
                                 style: Theme.of(context).textTheme.displayMedium!.copyWith(fontSize: 22),
                                 overflow: TextOverflow.ellipsis,
                               ),
-                              Row(
-                                children: [
-                                  Container(
-                                      width: 8, height: 8,
-                                      decoration: BoxDecoration(color: colors.success, shape: BoxShape.circle)
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text("ONLINE", style: Theme.of(context).textTheme.labelSmall),
-                                ],
+                              // Real connection state; tap to open API CHECK.
+                              GestureDetector(
+                                onTap: () => Navigator.push(
+                                    context, MaterialPageRoute(builder: (_) => const ApiCheckScreen())),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                        width: 8, height: 8,
+                                        decoration: BoxDecoration(
+                                            color: socket.isConnected ? colors.success : Colors.red,
+                                            shape: BoxShape.circle)
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Flexible(
+                                      child: Text(
+                                        socket.isConnected ? "ONLINE" : "OFFLINE - TAP TO CHECK",
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                                            color: socket.isConnected ? null : Colors.red),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -334,8 +356,34 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  Widget _unreadBadge(int count) => count == 0
+      ? const SizedBox.shrink()
+      : Container(
+          margin: const EdgeInsets.only(right: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+          decoration: BoxDecoration(color: AppTheme.hotPink, borderRadius: BorderRadius.circular(10)),
+          child: Text("$count", style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold)),
+        );
+
   Widget _buildFriendsList(FriendService service, Color consoleColor, BuildContext context) {
     final colors = AppTheme.c(context);
+    final center = Provider.of<NotificationCenter>(context);
+    if (service.friends.isEmpty) {
+      return Center(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.person_add_alt, size: 64, color: colors.outline.withValues(alpha: 0.5)),
+            const SizedBox(height: 16),
+            Text(service.lastError != null ? "COULDN'T LOAD FRIENDS" : "NO FRIENDS YET",
+                style: Theme.of(context).textTheme.displaySmall!.copyWith(color: colors.outline.withValues(alpha: 0.5))),
+            const SizedBox(height: 8),
+            Text(service.lastError != null ? "Tap the status under your name to check the server" : "Tap the green + to add someone by username",
+                textAlign: TextAlign.center, style: TextStyle(color: colors.outline.withValues(alpha: 0.5))),
+          ],
+        ),
+      );
+    }
     return ListView.builder(
       padding: const EdgeInsets.only(bottom: 80),
       itemCount: service.friends.length,
@@ -377,6 +425,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
                 const Spacer(),
+                _unreadBadge(center.unreadFor(friend.name)),
                 Icon(Icons.chevron_right, color: colors.accentIcon),
               ],
             ),
@@ -470,7 +519,10 @@ class _HomeScreenState extends State<HomeScreen> {
                             '/chat',
                             arguments: {'name': squad.name, 'isSquad': true, 'chatId': 'squad:${squad.id}'}
                         ),
-                        child: Icon(Icons.message, size: 16, color: colors.accentIcon)
+                        child: Row(children: [
+                          _unreadBadge(Provider.of<NotificationCenter>(context).unreadFor('squad:${squad.id}')),
+                          Icon(Icons.message, size: 16, color: colors.accentIcon),
+                        ])
                     )
                   ],
                 )

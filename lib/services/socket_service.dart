@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:stomp_dart_client/stomp_dart_client.dart';
 import '../config/app_config.dart';
+import 'api_log.dart';
 
 // NOTE: every peerId below is the other player's real USERNAME (the server
 // routes /user/... destinations by the authenticated username).
@@ -58,6 +59,7 @@ class SocketService with ChangeNotifier {
           // STOMP escapes ':' in header values as '\c'.
           lastError = (f.headers['message'] ?? f.body ?? 'STOMP error').replaceAll(r'\c', ':');
           debugPrint('⚠️ STOMP ERROR: $lastError');
+          _log('ERROR from server', ok: false, detail: lastError);
           // A rejected token will not get better by retrying: stop and let
           // the user log in again.
           final e = lastError!.toLowerCase();
@@ -70,12 +72,17 @@ class SocketService with ChangeNotifier {
         onWebSocketError: (e) {
           lastError = 'Cannot reach ${AppConfig.serverHost}';
           debugPrint('⚠️ WS ERROR: $e');
+          _log('CONNECT ${AppConfig.wsUrl}', ok: false, detail: '$e');
           notifyListeners();
         },
       ),
     );
+    _log('CONNECTING ${AppConfig.wsUrl}');
     _client!.activate();
   }
+
+  static void _log(String label, {bool ok = true, String? detail}) =>
+      ApiLog.add(ApiLogEntry(kind: 'WS', label: label, ok: ok, detail: detail));
 
   /// Completes with true once connected (or false after [timeout]).
   Future<bool> waitUntilConnected({Duration timeout = const Duration(seconds: 8)}) async {
@@ -105,6 +112,7 @@ class SocketService with ChangeNotifier {
     isConnected = false;
     _subs.clear(); // server-side subscriptions die with the connection
     debugPrint('❌ SOCKET $why');
+    _log('DISCONNECTED', ok: false, detail: why);
     notifyListeners();
   }
 
@@ -113,6 +121,7 @@ class SocketService with ChangeNotifier {
     lastError = null;
     _subs.clear();
     debugPrint('✅ SOCKET CONNECTED as $currentUsername');
+    _log('CONNECTED as $currentUsername');
 
     _sub('/user/queue/webrtc/sdp', (d) {
       final from = (d['fromUser'] ?? '').toString();
@@ -150,6 +159,7 @@ class SocketService with ChangeNotifier {
       destination: dest,
       callback: (frame) {
         if (frame.body == null) return;
+        if (!dest.contains('webrtc')) _log('RECEIVED $dest', detail: ApiLog.preview(frame.body!, 160));
         try {
           handler(jsonDecode(frame.body!) as Map<String, dynamic>);
         } catch (e) {
@@ -175,8 +185,10 @@ class SocketService with ChangeNotifier {
   bool _send(String dest, Map<String, dynamic> body) {
     if (!isConnected || _client == null) {
       debugPrint('Not connected, dropped message to $dest');
+      _log('SEND $dest', ok: false, detail: 'Not connected, message dropped');
       return false;
     }
+    if (!dest.contains('signal')) _log('SEND $dest');
     _client!.send(
       destination: dest,
       body: jsonEncode(body),

@@ -19,6 +19,9 @@ These endpoints replaced the app's placeholder data. They identify you from the
 | PUT | `/api/users/me/avatar` | `{avatar}` | saves your icon (an emoji) |
 | POST | `/api/users/me/password` | `{currentPassword, newPassword}` | `400` if current is wrong or new < 6 chars |
 | GET | `/api/users/avatars` | `?usernames=a,b` | `{"a": "🐉"}` for users who picked an icon |
+| GET | `/api/invites` | | game invites still open for you `[{fromUser, gameCode, sentAt}]` (room open, you not in it, < 30 min) |
+| DELETE | `/api/invites/{code}` | | dismiss one |
+| GET | `/api/health` | | `{status, time, database, users}` (no token needed) |
 | POST | `/api/feedback` | `{kind: FEEDBACK\|BUG, rating?, subject?, message, device?}` | saved row |
 | GET | `/api/feedback` | | what you have sent |
 
@@ -38,3 +41,21 @@ to Flutter over the `com.syncd/accessibility` channel (`listApps`,
 `launchApp`, `isAppInstalled`). Games are listed first; "Show all apps" covers
 games that aren't tagged. When you host with a picked game, it opens right
 after the stream starts.
+
+## Notifications
+
+`NotificationCenter` (Dart) + `NotificationHelper.kt`: game invites, chat
+messages (1:1 and squad) and new friend requests show an in-app banner when
+the app is open and a phone notification when it is in the background.
+Tapping opens the right screen. There is no push service, so a killed app
+gets nothing; missed invites are reloaded from `/api/invites` when it opens.
+Friend requests are re-checked every 20 s.
+
+## API CHECK screen
+
+Menu → API CHECK (also on the login screen, and tap the ONLINE/OFFLINE
+status on home). RUN CHECKS calls every endpoint above and shows status code,
+time and error; the call log lists every HTTP call and socket event the app
+made (`ApiLog`), newest first, with a failed-only filter. If a check fails
+there, it's the server/network; if checks pass but a screen is wrong, it's
+the app.

@@ -14,11 +14,29 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
 
     private val channelName = "com.syncd/accessibility"
+    private var channel: MethodChannel? = null
+
+    // Payload of the notification that opened the app, read once by Flutter.
+    private var launchPayload: String? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        launchPayload = intent?.getStringExtra(NotificationHelper.EXTRA_PAYLOAD)
+        super.onCreate(savedInstanceState)
+    }
+
+    // App already open: a tapped notification arrives here.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val payload = intent.getStringExtra(NotificationHelper.EXTRA_PAYLOAD) ?: return
+        channel?.invokeMethod("notificationTapped", payload)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
+        val methodChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        channel = methodChannel
+        methodChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 // Normalized (0..1) coordinates from a guest -> real pixels on this screen.
                 "injectGesture" -> {
@@ -82,6 +100,22 @@ class MainActivity : FlutterActivity() {
                 "launchApp" -> {
                     val pkg = call.argument<String>("packageName")
                     result.success(pkg != null && AppScanner.launch(this, pkg))
+                }
+                // Phone notifications (invites, messages, friend requests).
+                "showNotification" -> {
+                    val id = call.argument<Number>("id")?.toInt() ?: 0
+                    val title = call.argument<String>("title") ?: "Sync'd"
+                    val body = call.argument<String>("body") ?: ""
+                    result.success(NotificationHelper.show(this, id, title, body, call.argument<String>("payload")))
+                }
+                "notificationsEnabled" -> result.success(NotificationHelper.canNotify(this))
+                "requestNotificationPermission" -> {
+                    requestNotificationPermissionIfNeeded()
+                    result.success(null)
+                }
+                "getLaunchPayload" -> {
+                    result.success(launchPayload)
+                    launchPayload = null
                 }
                 "isAppInstalled" -> {
                     val pkg = call.argument<String>("packageName")

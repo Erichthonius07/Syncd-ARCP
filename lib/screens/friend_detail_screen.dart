@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/chat_service.dart';
+import '../services/notification_center.dart';
+import '../services/socket_service.dart';
 import '../widgets/dot_grid_background.dart';
 import '../theme.dart';
 import 'game_selection_screen.dart';
 
-class FriendDetailScreen extends StatelessWidget {
+class FriendDetailScreen extends StatefulWidget {
   final String friendName;
   final bool isSquad;
 
@@ -14,7 +16,50 @@ class FriendDetailScreen extends StatelessWidget {
 
   const FriendDetailScreen({super.key, required this.friendName, this.isSquad = false, this.chatId});
 
-  String get _chatKey => chatId ?? friendName;
+  String get chatKey => chatId ?? friendName;
+
+  @override
+  State<FriendDetailScreen> createState() => _FriendDetailScreenState();
+}
+
+class _FriendDetailScreenState extends State<FriendDetailScreen> {
+  // Lives in the State so typed text survives rebuilds (keyboard opening,
+  // incoming messages). It used to be created in build() and got wiped.
+  final TextEditingController msgController = TextEditingController();
+  late final NotificationCenter _center;
+
+  String get friendName => widget.friendName;
+  String get _chatKey => widget.chatKey;
+
+  @override
+  void initState() {
+    super.initState();
+    _center = context.read<NotificationCenter>();
+    _center.openChat = _chatKey;
+    _center.markRead(_chatKey);
+  }
+
+  @override
+  void dispose() {
+    if (_center.openChat == _chatKey) _center.openChat = null;
+    msgController.dispose();
+    super.dispose();
+  }
+
+  void _send(ChatService chatService) {
+    final text = msgController.text.trim();
+    if (text.isEmpty) return;
+    final socket = context.read<SocketService>();
+    if (!socket.isConnected) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        backgroundColor: Colors.red,
+        content: Text("Not connected to the server, message not sent. ${socket.lastError ?? ''}"),
+      ));
+      return;
+    }
+    chatService.sendMessage(_chatKey, text);
+    msgController.clear();
+  }
 
   bool _isOnlyEmoji(String text) {
     if (text.isEmpty) return false;
@@ -26,7 +71,6 @@ class FriendDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final chatService = Provider.of<ChatService>(context);
     final messages = chatService.getConversation(_chatKey);
-    final TextEditingController msgController = TextEditingController();
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Scaffold(
@@ -112,15 +156,10 @@ class FriendDetailScreen extends StatelessWidget {
                 decoration: BoxDecoration(color: Theme.of(context).cardColor, border: Border(top: BorderSide(width: 3, color: Theme.of(context).dividerColor))),
                 child: Row(
                   children: [
-                    Expanded(child: Container(padding: const EdgeInsets.symmetric(horizontal: 16), decoration: BoxDecoration(color: Theme.of(context).scaffoldBackgroundColor, borderRadius: BorderRadius.circular(30), border: Border.all(width: 2, color: Theme.of(context).dividerColor)), child: TextField(controller: msgController, style: Theme.of(context).textTheme.bodyMedium, decoration: const InputDecoration(hintText: "Message...", border: InputBorder.none)))),
+                    Expanded(child: Container(padding: const EdgeInsets.symmetric(horizontal: 16), decoration: BoxDecoration(color: Theme.of(context).scaffoldBackgroundColor, borderRadius: BorderRadius.circular(30), border: Border.all(width: 2, color: Theme.of(context).dividerColor)), child: TextField(controller: msgController, textInputAction: TextInputAction.send, onSubmitted: (_) => _send(chatService), style: Theme.of(context).textTheme.bodyMedium, decoration: const InputDecoration(hintText: "Message...", border: InputBorder.none)))),
                     const SizedBox(width: 12),
                     GestureDetector(
-                        onTap: () {
-                          if (msgController.text.isNotEmpty) {
-                            chatService.sendMessage(_chatKey, msgController.text);
-                            msgController.clear();
-                          }
-                        },
+                        onTap: () => _send(chatService),
                         child: Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: AppTheme.hotPink, shape: BoxShape.circle, border: Border.all(width: 2, color: Colors.black), boxShadow: const [BoxShadow(color: Colors.black, offset: Offset(2, 2), blurRadius: 0)]), child: const Icon(Icons.send, color: Colors.white, size: 20))
                     ),
                   ],

@@ -18,6 +18,8 @@ import 'services/friend_service.dart';
 import 'services/chat_service.dart';
 import 'services/activity_service.dart';
 import 'services/game_service.dart';
+import 'services/notification_center.dart';
+import 'services/api_log.dart';
 import 'services/auth_service.dart';
 import 'services/socket_service.dart';
 import 'services/session.dart';
@@ -48,6 +50,8 @@ Widget buildApp() {
         ChangeNotifierProvider(create: (_) => ChatService()),
         ChangeNotifierProvider(create: (_) => ActivityService()),
         ChangeNotifierProvider(create: (_) => GameService()),
+        ChangeNotifierProvider(create: (_) => NotificationCenter()..onOpenPayload = openNotificationPayload),
+        ChangeNotifierProvider<ApiLog>.value(value: ApiLog.instance),
 
         // 3. Backend Services (This fixes the "Unused Import" AND the "Red Screen")
         ChangeNotifierProvider(create: (_) => SocketService()),

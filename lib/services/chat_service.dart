@@ -25,6 +25,9 @@ class ChatService extends ChangeNotifier {
   final Map<String, List<Message>> _conversations = {};
   final Set<String> _loading = {};
 
+  /// Called for every incoming message: (conversation key, sender, text).
+  void Function(String chatKey, String from, String text)? onNewMessage;
+
   void attach(String username, SocketService socket) {
     if (_me != username) _conversations.clear();
     _me = username;
@@ -79,10 +82,12 @@ class ChatService extends ChangeNotifier {
     if (from.isEmpty) return;
     final to = (data['to'] ?? '').toString();
     final key = to.startsWith(squadPrefix) ? to : from;
+    final text = (data['text'] ?? '').toString();
     _conversations
         .putIfAbsent(key, () => [])
-        .insert(0, Message(text: (data['text'] ?? '').toString(), isMe: false, senderName: from));
+        .insert(0, Message(text: text, isMe: false, senderName: from));
     notifyListeners();
+    onNewMessage?.call(key, from, text);
   }
 
   /// [to] is a username or a squad chat id (`squad:<id>`).

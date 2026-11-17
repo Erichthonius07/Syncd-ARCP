@@ -1,3 +1,5 @@
+import '../config/build_info.dart';
+import 'api_check_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../widgets/dot_grid_background.dart';
@@ -234,6 +236,17 @@ class _LoginScreenState extends State<LoginScreen> {
                               style: TextStyle(fontSize: 11, color: questionColor, decoration: TextDecoration.underline),
                             ),
                           ),
+                          const SizedBox(height: 8),
+                          GestureDetector(
+                            onTap: () => Navigator.push(
+                                context, MaterialPageRoute(builder: (_) => const ApiCheckScreen())),
+                            child: Text(
+                              "API CHECK (is the server reachable?)",
+                              style: TextStyle(fontSize: 11, color: questionColor, decoration: TextDecoration.underline),
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(buildTag, textAlign: TextAlign.center, style: TextStyle(fontSize: 9, color: questionColor)),
 
                           // Push content up when keyboard shows
                           const Spacer(),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../config/app_config.dart';
+import 'api_log.dart';
 
 class ApiException implements Exception {
   final int? statusCode;
@@ -32,26 +33,46 @@ class ApiClient {
       };
 
   static Future<http.Response> get(String path, [Map<String, dynamic>? query]) =>
-      _wrap(http.get(uri(path, query), headers: _headers()));
+      _wrap('GET', path, () => http.get(uri(path, query), headers: _headers()));
 
   static Future<http.Response> post(String path,
           {Map<String, dynamic>? query, Object? json}) =>
-      _wrap(http.post(uri(path, query),
+      _wrap('POST', path, () => http.post(uri(path, query),
           headers: _headers(json: json != null), body: json == null ? null : jsonEncode(json)));
 
   static Future<http.Response> put(String path, {Map<String, dynamic>? query, Object? json}) =>
-      _wrap(http.put(uri(path, query),
+      _wrap('PUT', path, () => http.put(uri(path, query),
           headers: _headers(json: json != null), body: json == null ? null : jsonEncode(json)));
 
   static Future<http.Response> delete(String path, [Map<String, dynamic>? query]) =>
-      _wrap(http.delete(uri(path, query), headers: _headers()));
+      _wrap('DELETE', path, () => http.delete(uri(path, query), headers: _headers()));
 
-  static Future<http.Response> _wrap(Future<http.Response> f) async {
+  /// Every call is recorded in [ApiLog] (API CHECK screen).
+  static Future<http.Response> _wrap(
+      String method, String path, Future<http.Response> Function() send) async {
+    final watch = Stopwatch()..start();
+    final label = '$method $path';
     try {
-      return await f.timeout(_timeout);
+      final r = await send().timeout(_timeout);
+      final ok = r.statusCode >= 200 && r.statusCode < 300;
+      ApiLog.add(ApiLogEntry(
+        kind: 'HTTP',
+        label: label,
+        status: r.statusCode,
+        ms: watch.elapsedMilliseconds,
+        ok: ok,
+        detail: ok ? null : ApiLog.preview(r.body),
+      ));
+      return r;
     } on TimeoutException {
+      ApiLog.add(ApiLogEntry(
+          kind: 'HTTP', label: label, ms: watch.elapsedMilliseconds, ok: false,
+          detail: 'No answer in ${_timeout.inSeconds}s from ${AppConfig.serverHost}'));
       throw ApiException('Server did not respond (${AppConfig.serverHost})');
     } catch (e) {
+      ApiLog.add(ApiLogEntry(
+          kind: 'HTTP', label: label, ms: watch.elapsedMilliseconds, ok: false,
+          detail: 'Cannot reach ${AppConfig.serverHost}: $e'));
       if (e is ApiException) rethrow;
       throw ApiException('Cannot reach server at ${AppConfig.serverHost}');
     }

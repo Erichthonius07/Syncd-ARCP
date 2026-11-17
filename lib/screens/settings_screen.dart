@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../config/app_config.dart';
 import '../config/app_settings.dart';
+import '../config/build_info.dart';
 import '../services/friend_service.dart';
 import '../widgets/dot_grid_background.dart';
 import '../widgets/neo_card.dart';
@@ -81,6 +82,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 24),
                 Text("Server: ${AppConfig.serverHost}", style: Theme.of(context).textTheme.labelSmall),
+                Text(buildTag, style: Theme.of(context).textTheme.labelSmall),
               ],
             ),
           ),

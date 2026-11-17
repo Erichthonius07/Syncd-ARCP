@@ -1,3 +1,6 @@
+import '../services/socket_service.dart';
+import '../config/app_config.dart';
+import '../screens/api_check_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../services/friend_service.dart';
@@ -89,7 +92,12 @@ class MainMenuDialog extends StatelessWidget {
                         ),
                       ],
                     ),
-                    Text("Online Status: Visible", style: Theme.of(context).textTheme.labelSmall),
+                    Text(
+                      Provider.of<SocketService>(context).isConnected
+                          ? "Online · ${AppConfig.serverHost}"
+                          : "Offline · ${AppConfig.serverHost}",
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
                   ],
                 ),
               ),
@@ -108,6 +116,10 @@ class MainMenuDialog extends StatelessWidget {
           _buildMenuOption(context, "REPORT BUG", Icons.bug_report, Theme.of(context).cardColor, () {
             Navigator.pop(context);
             Navigator.push(context, MaterialPageRoute(builder: (_) => const ReportBugScreen()));
+          }),
+          _buildMenuOption(context, "API CHECK", Icons.network_check, AppTheme.matrixGreen, () {
+            Navigator.pop(context);
+            Navigator.push(context, MaterialPageRoute(builder: (_) => const ApiCheckScreen()));
           }),
           _buildMenuOption(context, "LOGOUT", Icons.exit_to_app, AppTheme.hotPink, () async {
             final navigator = Navigator.of(context);

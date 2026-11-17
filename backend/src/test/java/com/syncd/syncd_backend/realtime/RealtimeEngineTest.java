@@ -243,4 +243,44 @@ class RealtimeEngineTest {
 
         a.disconnect(); b.disconnect(); c.disconnect(); x.disconnect();
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void missedInvitesWaitInTheInboxUntilJoined() throws Exception {
+        String hostToken = registerAndLogin("invhost");
+        String friendToken = registerAndLogin("invfriend");
+        String strangerToken = registerAndLogin("invstranger");
+        StompSession host = connect(hostToken);
+        StompSession stranger = connect(strangerToken);
+
+        Map<String, Object> lobby = rest.postForObject(base() + "/api/lobby/create?hostUsername=invhost", null, Map.class);
+        String code = (String) lobby.get("gameCode");
+        BlockingQueue<Map<String, Object>> hostRoom = subscribe(host, "/user/queue/room");
+        host.send("/app/room/open", Map.of("gameCode", code, "maxPlayers", 2));
+        poll(hostRoom);
+
+        // friend is OFFLINE when invited
+        host.send("/app/game/invite", Map.of("toUser", "invfriend", "gameCode", code));
+        stranger.send("/app/game/invite", Map.of("toUser", "invfriend", "gameCode", "ZZZZ")); // not in a room: dropped
+        Thread.sleep(300);
+
+        HttpHeaders h = new HttpHeaders();
+        h.setBearerAuth(friendToken);
+        HttpEntity<Void> auth = new HttpEntity<>(h);
+        List<Map<String, Object>> pending = rest.exchange(base() + "/api/invites",
+                org.springframework.http.HttpMethod.GET, auth, List.class).getBody();
+        assertEquals(1, pending.size());
+        assertEquals("invhost", pending.get(0).get("fromUser"));
+        assertEquals(code, pending.get(0).get("gameCode"));
+
+        // once the friend joins, the invite is gone
+        StompSession friend = connect(friendToken);
+        BlockingQueue<Map<String, Object>> friendRoom = subscribe(friend, "/user/queue/room");
+        friend.send("/app/room/join", Map.of("gameCode", code));
+        poll(friendRoom);
+        pending = rest.exchange(base() + "/api/invites", org.springframework.http.HttpMethod.GET, auth, List.class).getBody();
+        assertTrue(pending.isEmpty());
+
+        host.disconnect(); friend.disconnect(); stranger.disconnect();
+    }
 }

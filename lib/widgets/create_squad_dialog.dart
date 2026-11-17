@@ -53,7 +53,8 @@ class _CreateSquadDialogState extends State<CreateSquadDialog> {
 
     return Dialog(
       backgroundColor: Colors.transparent,
-      child: NeoCard(
+      child: SingleChildScrollView(
+       child: NeoCard(
         color: Theme.of(context).scaffoldBackgroundColor,
         child: Padding(
           padding: const EdgeInsets.all(4),
@@ -133,6 +134,7 @@ class _CreateSquadDialogState extends State<CreateSquadDialog> {
             ],
           ),
         ),
+      ),
       ),
     );
   }

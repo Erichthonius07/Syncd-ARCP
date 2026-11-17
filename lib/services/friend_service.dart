@@ -71,6 +71,11 @@ class FriendService extends ChangeNotifier {
   Map<String, String> _avatars = {};
 
   Timer? _presenceTimer;
+  bool _requestsLoaded = false;
+
+  /// Called with the senders of friend requests that arrived since the last
+  /// check (not on the first load after login).
+  void Function(List<String> senders)? onNewRequests;
   String? lastError;
 
   /// Called after login.
@@ -81,7 +86,9 @@ class FriendService extends ChangeNotifier {
     notifyListeners();
     refresh();
     _presenceTimer?.cancel();
-    _presenceTimer = Timer.periodic(const Duration(seconds: 20), (_) => _refreshPresence());
+    _requestsLoaded = false;
+    // Friends, requests, squads and online status are re-read every 20 s.
+    _presenceTimer = Timer.periodic(const Duration(seconds: 20), (_) => refresh());
   }
 
   Future<void> refresh() async {
@@ -99,9 +106,13 @@ class FriendService extends ChangeNotifier {
       }
       _friends = names.map((n) => Friend(name: n, chosenAvatar: _avatars[n])).toList()
         ..sort((a, b) => a.name.compareTo(b.name));
+      final before = _friendRequests.map((r) => r.name).toSet();
       _friendRequests = requestsJson
           .map((r) => FriendRequest(name: '${r['sender']}', id: (r['id'] as num?)?.toInt()))
           .toList();
+      final arrived = _friendRequests.map((r) => r.name).where((n) => !before.contains(n)).toList();
+      if (_requestsLoaded && arrived.isNotEmpty) onNewRequests?.call(arrived);
+      _requestsLoaded = true;
       lastError = null;
       notifyListeners();
       await Future.wait([_refreshPresence(), loadSquads(), _loadAvatars()]);

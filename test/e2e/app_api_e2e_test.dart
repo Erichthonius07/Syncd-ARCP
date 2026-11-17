@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:frontend_sync_d/config/app_config.dart';
 import 'package:frontend_sync_d/models/game_model.dart';
 import 'package:frontend_sync_d/services/api_client.dart';
+import 'package:frontend_sync_d/services/api_log.dart';
 import 'package:frontend_sync_d/services/auth_service.dart';
 import 'package:frontend_sync_d/services/chat_service.dart';
 import 'package:frontend_sync_d/services/feedback_service.dart';
@@ -94,6 +95,12 @@ void main() {
     // ---- leave squad
     expect(await aFriends.disbandSquad(squad.id), isNull);
     expect(aFriends.squads, isEmpty);
+
+    // ---- health, invites, call log (API CHECK screen)
+    expect((ApiClient.decode(await ApiClient.get('/api/health')) as Map)['database'], 'ok');
+    expect(ApiClient.decode(await ApiClient.get('/api/invites')), isA<List>());
+    expect(ApiLog.instance.entries.any((e) => e.label == 'GET /api/health' && e.status == 200), isTrue);
+    expect(ApiLog.instance.entries.any((e) => e.kind == 'WS' && e.label.startsWith('CONNECTED')), isTrue);
 
     aSock.disconnect();
     bSock.disconnect();

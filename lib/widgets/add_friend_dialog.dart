@@ -18,7 +18,8 @@ class _AddFriendDialogState extends State<AddFriendDialog> {
   Widget build(BuildContext context) {
     return Dialog(
       backgroundColor: Colors.transparent,
-      child: NeoCard(
+      child: SingleChildScrollView(
+       child: NeoCard(
         color: Theme.of(context).scaffoldBackgroundColor,
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -61,6 +62,7 @@ class _AddFriendDialogState extends State<AddFriendDialog> {
             )
           ],
         ),
+      ),
       ),
     );
   }

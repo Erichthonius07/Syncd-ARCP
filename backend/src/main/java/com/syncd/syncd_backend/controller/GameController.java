@@ -2,6 +2,7 @@ package com.syncd.syncd_backend.controller;
 
 import com.syncd.syncd_backend.dto.*;
 import com.syncd.syncd_backend.model.Squad;
+import com.syncd.syncd_backend.realtime.InviteRegistry;
 import com.syncd.syncd_backend.realtime.Room;
 import com.syncd.syncd_backend.realtime.RoomRegistry;
 import com.syncd.syncd_backend.repository.SquadRepository;
@@ -49,6 +50,9 @@ public class GameController {
 
     @Autowired
     private SquadRepository squadRepository;
+
+    @Autowired
+    private InviteRegistry invites;
 
     // --- 1. REAL-TIME CHAT ---
     @MessageMapping("/chat/send")
@@ -179,8 +183,15 @@ public class GameController {
     @MessageMapping("/game/invite")
     public void sendGameInvite(@Payload GameInvite invite, Principal principal) {
         if (invite.getToUser() == null || invite.getGameCode() == null) return;
-        GameInviteNotification notification =
-                new GameInviteNotification(principal.getName(), invite.getGameCode());
+        String from = principal.getName();
+        Room room = rooms.get(invite.getGameCode());
+        // Only someone in an open room can invite to it.
+        if (room == null || !room.contains(from)) {
+            log.warn("Dropped invite from {} to {} for {} (no such room or not in it)", from, invite.getToUser(), invite.getGameCode());
+            return;
+        }
+        invites.add(invite.getToUser(), from, room.getGameCode());
+        GameInviteNotification notification = new GameInviteNotification(from, room.getGameCode());
         messagingTemplate.convertAndSendToUser(invite.getToUser(), "/queue/invites", notification);
     }
 

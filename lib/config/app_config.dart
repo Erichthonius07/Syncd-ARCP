@@ -29,6 +29,13 @@ class AppConfig {
 
   /// Loads a server address saved from the login screen (overrides the default).
   static Future<void> load() async {
+    // A build can carry the server address (GitHub Action: --dart-define
+    // SYNCD_HOST=https://...), so friends' phones work without typing it.
+    final built = _parse(const String.fromEnvironment('SYNCD_HOST'));
+    if (built != null) {
+      serverHost = built.host;
+      useTls = built.tls || useTls;
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final saved = prefs.getString(_hostKey);
@@ -42,13 +49,27 @@ class AppConfig {
   /// "https://syncd-backend.onrender.com".
   /// https:// (or a plain domain name without a port) = secure connection.
   static Future<void> setServerHost(String host) async {
+    final parsed = _parse(host);
+    if (parsed == null) return;
+    serverHost = parsed.host;
+    useTls = parsed.tls;
+    _iceFetched = false;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_hostKey, parsed.host);
+      await prefs.setBool(_tlsKey, parsed.tls);
+    } catch (_) {}
+  }
+
+  /// "https://x.onrender.com/" -> (x.onrender.com, tls); null if empty.
+  static ({String host, bool tls})? _parse(String host) {
     var h = host.trim();
     final scheme = RegExp(r'^(https?|wss?)://', caseSensitive: false).firstMatch(h)?.group(1)?.toLowerCase();
     h = h.replaceFirst(RegExp(r'^(https?|wss?)://', caseSensitive: false), '');
     while (h.endsWith('/')) {
       h = h.substring(0, h.length - 1);
     }
-    if (h.isEmpty) return;
+    if (h.isEmpty) return null;
     bool tls;
     if (scheme != null) {
       tls = scheme == 'https' || scheme == 'wss';
@@ -58,21 +79,13 @@ class AppConfig {
       final isIp = RegExp(r'^\d+\.\d+\.\d+\.\d+(:\d+)?$').hasMatch(h);
       tls = !hasPort && !isIp && h.contains('.') && !h.startsWith('localhost');
     }
-    serverHost = h;
-    useTls = tls;
-    _iceFetched = false;
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_hostKey, h);
-      await prefs.setBool(_tlsKey, tls);
-    } catch (_) {}
+    return (host: h, tls: tls);
   }
 
   /// The address as the user would type it (shown on screens).
   static String get displayServer => useTls ? 'https://$serverHost' : serverHost;
 
-  static String serverHost =
-      const String.fromEnvironment('SYNCD_HOST', defaultValue: '10.0.2.2:8080');
+  static String serverHost = '10.0.2.2:8080';
 
   static bool useTls = const bool.fromEnvironment('SYNCD_TLS', defaultValue: false);
 

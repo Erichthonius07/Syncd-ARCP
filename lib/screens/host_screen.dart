@@ -118,6 +118,31 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Coming back from Android Settings after enabling the service.
     if (state == AppLifecycleState.resumed) _checkAccessibilityPermission();
+    // Block guests' areas only while the game is in front; Sync'd itself
+    // must stay fully usable (e.g. to stop the game).
+    if (state == AppLifecycleState.resumed) {
+      AccessibilityService.setBlockedRegions(const []);
+    } else if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
+      _blockGuestRegions();
+    }
+  }
+
+  /// Every guest seat's region, so the host's fingers can't press them.
+  void _blockGuestRegions() {
+    if (!isStreamingActive) return;
+    final regions = <List<double>>[
+      for (var slot = 2; slot <= maxPlayerCount; slot++)
+        () {
+          final r = ScreenRegion.forSlot(
+            slot: slot,
+            playerCount: maxPlayerCount,
+            landscape: _hostIsLandscape,
+            corners: cornersLayout,
+          );
+          return [r.left, r.top, r.right, r.bottom];
+        }(),
+    ];
+    AccessibilityService.setBlockedRegions(regions);
   }
 
   // ------------------------------------------------------------ room setup
@@ -385,6 +410,7 @@ class _HostScreenState extends State<HostScreen> with WidgetsBindingObserver {
     socketService.onSdpSignal = null;
     socketService.onIceCandidate = null;
     socketService.leaveRoom(); // host leaving closes the room for everyone
+    AccessibilityService.setBlockedRegions(const []);
     webRtcService.dispose();
     super.dispose();
   }

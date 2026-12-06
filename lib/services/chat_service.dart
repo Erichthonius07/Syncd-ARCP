@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'api_client.dart';
 import 'socket_service.dart';
@@ -24,12 +25,18 @@ class ChatService extends ChangeNotifier {
   /// friend (or `squad:<id>`) -> messages, NEWEST FIRST (the chat ListView is reversed).
   final Map<String, List<Message>> _conversations = {};
   final Set<String> _loading = {};
+  /// Conversations whose history came back from the server this session.
+  final Set<String> _loaded = {};
+  final Map<String, int> _retries = {};
 
   /// Called for every incoming message: (conversation key, sender, text).
   void Function(String chatKey, String from, String text)? onNewMessage;
 
   void attach(String username, SocketService socket) {
-    if (_me != username) _conversations.clear();
+    if (_me != username) {
+      _conversations.clear();
+      _loaded.clear();
+    }
     _me = username;
     _socket = socket;
     socket.onChatMessage = _onIncoming;
@@ -40,19 +47,32 @@ class ChatService extends ChangeNotifier {
     _socket = null;
     _me = null;
     _conversations.clear();
+    _loaded.clear();
+    _retries.clear();
   }
 
+  /// Messages for one chat. History is fetched from the server the first
+  /// time (even if a live message already arrived, which used to skip it).
   List<Message> getConversation(String friendName) {
     final list = _conversations.putIfAbsent(friendName, () => []);
-    if (list.isEmpty && !_loading.contains(friendName)) {
-      _loadHistory(friendName);
+    if (!_loaded.contains(friendName) && !_loading.contains(friendName)) {
+      // Not during build: _loadHistory may notify listeners.
+      scheduleMicrotask(() => _loadHistory(friendName));
     }
     return list;
   }
 
+  /// Re-reads a chat from the server (called when a chat screen opens).
+  void refresh(String friendName) {
+    _loaded.remove(friendName);
+    _retries.remove(friendName);
+    if (!_loading.contains(friendName)) scheduleMicrotask(() => _loadHistory(friendName));
+  }
+
   Future<void> _loadHistory(String friend) async {
-    if (_me == null) return;
+    if (_me == null || _loading.contains(friend)) return;
     _loading.add(friend);
+    final before = List<Message>.of(_conversations[friend] ?? const []);
     try {
       final r = friend.startsWith(squadPrefix)
           ? await ApiClient.get('/api/squads/${friend.substring(squadPrefix.length)}/messages')
@@ -66,12 +86,27 @@ class ChatService extends ChangeNotifier {
           senderName: sender,
         );
       }).toList();
-      // Server sends oldest first; keep any messages that arrived meanwhile.
+      // Server sends oldest first and is the full record. Keep only messages
+      // that arrived while it was loading (they may not be in it yet).
       final list = _conversations.putIfAbsent(friend, () => []);
-      list.addAll(history.reversed);
+      final arrivedMeanwhile = list.where((m) => !before.any((b) => identical(b, m))).toList();
+      list
+        ..clear()
+        ..addAll(arrivedMeanwhile)
+        ..addAll(history.reversed);
+      _loaded.add(friend);
+      _retries.remove(friend);
       notifyListeners();
     } catch (e) {
       debugPrint('Chat history for $friend failed: $e');
+      // Server asleep/unreachable for a moment: try again a few times.
+      final n = (_retries[friend] ?? 0) + 1;
+      _retries[friend] = n;
+      if (n <= 5) {
+        Timer(Duration(seconds: 2 * n), () {
+          if (_me != null && !_loaded.contains(friend)) _loadHistory(friend);
+        });
+      }
     } finally {
       _loading.remove(friend);
     }

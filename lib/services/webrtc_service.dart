@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import '../config/app_config.dart';
@@ -126,11 +128,42 @@ class WebRtcService with ChangeNotifier {
         await pc.setRemoteDescription(RTCSessionDescription(sdp, 'answer'));
         _hasRemoteDescription.add(peerId);
         await _flushIce(peerId);
+        await _tuneVideoSender(pc);
       } else {
         debugPrint('❌ Unknown SDP type "$type" from $peerId');
       }
     } catch (e) {
       debugPrint('Error handling $type from $peerId: $e');
+    }
+  }
+
+  /// Screen capture runs at the phone's full resolution (e.g. 1080x2400).
+  /// Sending that much over Wi-Fi/internet smears and breaks up, so the
+  /// encoder is capped: long side about 1024 px, 30 fps, 2 Mbps, and it may
+  /// lower sharpness (not smoothness) when the network is slow.
+  Future<void> _tuneVideoSender(RTCPeerConnection pc) async {
+    try {
+      final screen = ui.PlatformDispatcher.instance.views.first.physicalSize;
+      final longSide = math.max(screen.width, screen.height);
+      final scale = longSide > 1024 ? longSide / 1024 : 1.0;
+      for (final sender in await pc.getSenders()) {
+        if (sender.track?.kind != 'video') continue;
+        final params = sender.parameters;
+        final encodings = (params.encodings == null || params.encodings!.isEmpty)
+            ? [RTCRtpEncoding()]
+            : params.encodings!;
+        for (final e in encodings) {
+          e.maxBitrate = 2000000;
+          e.maxFramerate = 30;
+          e.scaleResolutionDownBy = scale;
+        }
+        params.encodings = encodings;
+        params.degradationPreference = RTCDegradationPreference.MAINTAIN_FRAMERATE;
+        final ok = await sender.setParameters(params);
+        debugPrint('🎥 Video sender tuned (scale ${scale.toStringAsFixed(2)}): $ok');
+      }
+    } catch (e) {
+      debugPrint('Could not tune video sender: $e');
     }
   }
 
@@ -164,6 +197,7 @@ class WebRtcService with ChangeNotifier {
   }
 
   Future<RTCPeerConnection> _newPeerConnection(String peerId) async {
+    await AppConfig.loadIceServers();
     final pc = await createPeerConnection({
       'iceServers': AppConfig.iceServers,
       'sdpSemantics': 'unified-plan',

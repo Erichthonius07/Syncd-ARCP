@@ -56,6 +56,20 @@ class MainActivity : FlutterActivity() {
                     val duration = call.argument<Number>("durationMs")?.toLong() ?: 60L
                     result.success(service.injectNormalized(x1, y1, x2, y2, duration))
                 }
+                // Host only: invisible touch blockers over the guests' regions.
+                // regions = list of [left, top, right, bottom] (0..1); [] = none.
+                "setBlockedRegions" -> {
+                    val service = AccessibilityTapService.instance
+                    if (service == null) {
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
+                    val raw = call.argument<List<List<Number>>>("regions") ?: emptyList()
+                    val regions = raw.filter { it.size == 4 }
+                        .map { r -> DoubleArray(4) { i -> r[i].toDouble() } }
+                    service.setBlockedRegions(regions)
+                    result.success(true)
+                }
                 "performTap" -> {
                     val x = call.argument<Number>("x")?.toFloat()
                     val y = call.argument<Number>("y")?.toFloat()

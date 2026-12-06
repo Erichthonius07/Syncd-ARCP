@@ -127,6 +127,15 @@ class RealtimeEngineTest {
         assertEquals("hosty", chat.get("from"));
         assertEquals("hi", chat.get("text"));
 
+        // long messages (over 255 chars) are delivered and kept in history
+        String longText = "x".repeat(600);
+        host.send("/app/chat/send", Map.of("to", "guesty", "text", longText));
+        assertEquals(longText, poll(guestChat).get("text"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> history = rest.getForObject(
+                base() + "/api/chat/hosty?loggedInUsername=guesty", List.class);
+        assertEquals(List.of("hi", longText), history.stream().map(m -> m.get("content")).toList());
+
         // --- REST lobby -> live room
         @SuppressWarnings("unchecked")
         Map<String, Object> lobby = rest.postForObject(base() + "/api/lobby/create?hostUsername=hosty", null, Map.class);

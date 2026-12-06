@@ -52,15 +52,12 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
   bool dataChannelOpen = false;
   bool showFullScreen = false;
   bool _orientationSet = false;
+  bool _lockedWide = false;
 
   // Latency (data-channel round trip)
   Timer? _pingTimer;
   int? latencyMs;
 
-  // Gesture tracking
-  Offset? _panStart;
-  Offset? _panLast;
-  DateTime? _panStartTime;
   CropLayout? _layout;
 
   @override
@@ -202,16 +199,17 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
     );
   }
 
-  /// Rotate the guest phone to match the shape of its corner.
+  /// Hold the guest phone the same way as the host's screen (portrait host ->
+  /// portrait guest), always upright. Follows the host if it rotates.
   void _lockOrientationToRegion() {
     final video = _videoSize;
-    if (video == null || _orientationSet) return;
+    if (video == null) return;
+    final wide = video.width > video.height;
+    if (_orientationSet && wide == _lockedWide) return;
     _orientationSet = true;
-    final r = _myRegion;
-    final wide = r.width * video.width >= r.height * video.height;
-    SystemChrome.setPreferredOrientations(wide
-        ? [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]
-        : [DeviceOrientation.portraitUp]);
+    _lockedWide = wide;
+    SystemChrome.setPreferredOrientations(
+        wide ? [DeviceOrientation.landscapeLeft] : [DeviceOrientation.portraitUp]);
   }
 
   // ----------------------------------------------------------- input
@@ -223,31 +221,31 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
 
   Offset? _normalized(Offset local) => _layout?.toNormalized(local);
 
-  void _onTapUp(TapUpDetails d) {
-    final n = _normalized(d.localPosition);
+  // A tap is sent the moment the finger touches (not when it lifts): button
+  // games feel much more responsive. A finger that slides further than
+  // [_swipeSlop] also sends a swipe when it lifts. Several fingers work.
+  static const double _swipeSlop = 24;
+  final Map<int, ({Offset start, Offset last, DateTime at})> _pointers = {};
+
+  void _onPointerDown(PointerDownEvent e) {
+    _pointers[e.pointer] = (start: e.localPosition, last: e.localPosition, at: DateTime.now());
+    final n = _normalized(e.localPosition);
     if (n == null) return;
     _sendTouch({'type': 'TAP', 'x': n.dx, 'y': n.dy, 'slot': mySlot});
   }
 
-  void _onLongPress(LongPressStartDetails d) {
-    final n = _normalized(d.localPosition);
-    if (n == null) return;
-    _sendTouch({'type': 'TAP', 'x': n.dx, 'y': n.dy, 'long': true, 'slot': mySlot});
+  void _onPointerMove(PointerMoveEvent e) {
+    final p = _pointers[e.pointer];
+    if (p != null) _pointers[e.pointer] = (start: p.start, last: e.localPosition, at: p.at);
   }
 
-  void _onPanStart(DragStartDetails d) {
-    _panStart = d.localPosition;
-    _panLast = d.localPosition;
-    _panStartTime = DateTime.now();
-  }
-
-  void _onPanUpdate(DragUpdateDetails d) => _panLast = d.localPosition;
-
-  void _onPanEnd(DragEndDetails d) {
-    final a = _panStart != null ? _normalized(_panStart!) : null;
-    final b = _panLast != null ? _normalized(_panLast!) : null;
-    if (a == null || b == null || _panStartTime == null) return;
-    final ms = DateTime.now().difference(_panStartTime!).inMilliseconds;
+  void _onPointerUp(PointerEvent e) {
+    final p = _pointers.remove(e.pointer);
+    if (p == null || e is PointerCancelEvent) return;
+    if ((p.last - p.start).distance < _swipeSlop) return;
+    final a = _normalized(p.start), b = _normalized(p.last);
+    if (a == null || b == null) return;
+    final ms = DateTime.now().difference(p.at).inMilliseconds;
     _sendTouch({
       'type': 'SWIPE',
       'x': a.dx, 'y': a.dy,
@@ -255,7 +253,6 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
       'durationMs': ms.clamp(50, 2000),
       'slot': mySlot,
     });
-    _panStart = null;
   }
 
   @override
@@ -361,11 +358,8 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
 
   Widget _buildCroppedStream(Size video) {
     final region = _myRegion;
-    // Players in a top corner sit at the "top" of the phone in this kind of
-    // game, so turn their view upside down: their button ends up near them.
-    // Touches are measured inside the RotatedBox, so mapping is unaffected.
-    final flip = cornersLayout && region.isTopRow;
-    return RotatedBox(quarterTurns: flip ? 2 : 0, child: LayoutBuilder(builder: (context, constraints) {
+    // Always upright, exactly as the host sees it (no flipping for top seats).
+    return LayoutBuilder(builder: (context, constraints) {
       final view = Size(constraints.maxWidth, constraints.maxHeight);
       final layout = CropLayout.compute(
         view: view,
@@ -379,13 +373,12 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
         layout.fromNormalized(Offset(region.right, region.bottom)),
       );
 
-      return GestureDetector(
+      return Listener(
         behavior: HitTestBehavior.opaque,
-        onTapUp: _onTapUp,
-        onLongPressStart: _onLongPress,
-        onPanStart: _onPanStart,
-        onPanUpdate: _onPanUpdate,
-        onPanEnd: _onPanEnd,
+        onPointerDown: _onPointerDown,
+        onPointerMove: _onPointerMove,
+        onPointerUp: _onPointerUp,
+        onPointerCancel: _onPointerUp,
         child: ClipRect(
           child: Stack(
             children: [
@@ -411,6 +404,6 @@ class _GuestLobbyScreenState extends State<GuestLobbyScreen> {
           ),
         ),
       );
-    }));
+    });
   }
 }

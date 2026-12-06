@@ -31,6 +31,17 @@ class AccessibilityService {
     }
   }
 
+  /// Host only: puts invisible touch blockers over these normalized
+  /// [left, top, right, bottom] regions so the host can't press guests'
+  /// buttons. Pass an empty list to remove them.
+  static Future<void> setBlockedRegions(List<List<double>> regions) async {
+    try {
+      await channel.invokeMethod('setBlockedRegions', {'regions': regions});
+    } catch (e) {
+      debugPrint('Error setting blocked regions: $e');
+    }
+  }
+
   /// Legacy pixel-based tap (kept for compatibility).
   static Future<void> performTap(double x, double y) async {
     try {

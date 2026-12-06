@@ -23,12 +23,9 @@ class _JoinScreenState extends State<JoinScreen> {
       resizeToAvoidBottomInset: true, // Important
       body: DotGridBackground(
         child: SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              return SingleChildScrollView(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                  child: IntrinsicHeight(
+          // No IntrinsicHeight here: the slot GridView can't report an
+          // intrinsic height, which made this whole page render blank.
+          child: SingleChildScrollView(
                     child: Padding(
                       padding: const EdgeInsets.all(24.0),
                       child: Column(
@@ -97,7 +94,7 @@ class _JoinScreenState extends State<JoinScreen> {
                             }),
                           ),
 
-                          const Spacer(),
+                          const SizedBox(height: 32),
 
                           NeoCard(
                             onTap: () {
@@ -126,10 +123,6 @@ class _JoinScreenState extends State<JoinScreen> {
                         ],
                       ),
                     ),
-                  ),
-                ),
-              );
-            },
           ),
         ),
       ),

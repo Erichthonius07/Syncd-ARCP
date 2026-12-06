@@ -17,7 +17,9 @@ public class Message {
     @Column(nullable = false)
     private String receiverUsername;
 
-    @Column(nullable = false)
+    // Chat allows up to 2000 characters; the default (255) made longer
+    // messages fail to save, so they were never delivered either.
+    @Column(nullable = false, length = 2000)
     private String content;
 
     @Column(nullable = false)

@@ -37,6 +37,8 @@ class _FriendDetailScreenState extends State<FriendDetailScreen> {
     _center = context.read<NotificationCenter>();
     _center.openChat = _chatKey;
     _center.markRead(_chatKey);
+    // Always show what the server has (e.g. after logging in again).
+    context.read<ChatService>().refresh(_chatKey);
   }
 
   @override

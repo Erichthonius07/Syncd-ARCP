@@ -81,7 +81,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ),
                 ),
                 const SizedBox(height: 24),
-                Text("Server: ${AppConfig.serverHost}", style: Theme.of(context).textTheme.labelSmall),
+                Text("Server: ${AppConfig.displayServer}", style: Theme.of(context).textTheme.labelSmall),
                 Text(buildTag, style: Theme.of(context).textTheme.labelSmall),
               ],
             ),

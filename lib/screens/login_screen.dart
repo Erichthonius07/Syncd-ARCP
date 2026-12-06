@@ -76,7 +76,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _editServer() async {
-    final controller = TextEditingController(text: AppConfig.serverHost);
+    final controller = TextEditingController(text: AppConfig.displayServer);
     final result = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -85,7 +85,7 @@ class _LoginScreenState extends State<LoginScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text("Emulator: 10.0.2.2:8080\nPhone on Wi-Fi: <laptop LAN IP>:8080",
+            const Text("Same Wi-Fi: <laptop IP>:8080\nOnline: https://<your-app>.onrender.com",
                 style: TextStyle(fontSize: 12)),
             TextField(controller: controller, autofocus: true, keyboardType: TextInputType.url),
           ],
@@ -232,7 +232,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           GestureDetector(
                             onTap: _editServer,
                             child: Text(
-                              "SERVER: ${AppConfig.serverHost}  (tap to change)",
+                              "SERVER: ${AppConfig.displayServer}  (tap to change)",
                               style: TextStyle(fontSize: 11, color: questionColor, decoration: TextDecoration.underline),
                             ),
                           ),

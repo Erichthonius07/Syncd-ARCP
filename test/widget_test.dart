@@ -9,6 +9,7 @@ import 'package:frontend_sync_d/services/session.dart';
 import 'package:frontend_sync_d/screens/api_check_screen.dart';
 import 'package:frontend_sync_d/screens/friends_management_screen.dart';
 import 'package:frontend_sync_d/screens/friend_detail_screen.dart';
+import 'package:frontend_sync_d/screens/join_screen.dart';
 
 void main() {
   testWidgets('App boots to the login screen when logged out', (WidgetTester tester) async {
@@ -25,6 +26,7 @@ void main() {
     'Feedback': () => const FeedbackScreen(),
     'API check': () => const ApiCheckScreen(),
     'Inbox': () => const FriendsManagementScreen(),
+    'Join': () => const JoinScreen(),
   }.entries) {
     testWidgets('${entry.key} screen renders without a phone or server', (tester) async {
       await tester.pumpWidget(buildApp());

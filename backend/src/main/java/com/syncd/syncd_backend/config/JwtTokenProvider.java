@@ -20,8 +20,31 @@ public class JwtTokenProvider {
     // It must be a Base64-encoded key of at least 64 bytes (HS512).
     private final SecretKey jwtSecretKey;
 
-    public JwtTokenProvider(@Value("${syncd.jwt.secret}") String base64Secret) {
-        this.jwtSecretKey = Keys.hmacShaKeyFor(Base64.getDecoder().decode(base64Secret));
+    private static final String DEV_SECRET =
+            "TXlTdXBlclNlY3JldEtleUZvckpXVFRva2VuR2VuZXJhdGlvbkFuZElzVmVyeUxvbmdUb0Jlc2F0aXNmaWVk";
+
+    public JwtTokenProvider(@Value("${syncd.jwt.secret:}") String base64Secret) {
+        // An empty JWT_SECRET on a hosting dashboard falls back to the dev key
+        // instead of crashing at startup. Keys need >= 32 bytes (Render's
+        // "generate value" gives exactly that).
+        String secret = (base64Secret == null || base64Secret.isBlank()) ? DEV_SECRET : base64Secret.trim();
+        this.jwtSecretKey = Keys.hmacShaKeyFor(keyBytes(secret));
+    }
+
+    /** Base64 key if it is one and long enough; otherwise SHA-512 of the text. */
+    private static byte[] keyBytes(String secret) {
+        try {
+            byte[] decoded = Base64.getDecoder().decode(secret);
+            if (decoded.length >= 32) return decoded;
+        } catch (IllegalArgumentException ignored) {
+            // not Base64: hash it below
+        }
+        try {
+            return java.security.MessageDigest.getInstance("SHA-512")
+                    .digest(secret.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private final long jwtExpirationInMs = 86400000; // 24 hours

@@ -1,0 +1,29 @@
+# One-click deploy on Render (render.com > New > Blueprint > pick this repo).
+# Creates the backend (Docker, free plan). The database is a free cloud
+# PostgreSQL on Neon (neon.tech), so all data lives in the cloud, not on a PC.
+services:
+  - type: web
+    name: syncd-backend
+    runtime: docker
+    plan: free
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    envVars:
+      # From Neon: jdbc:postgresql://<host>/<db>?sslmode=require
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      # Random login-token key, made by Render.
+      - key: JWT_SECRET
+        generateValue: true
+      # Optional TURN relay, only if video can't connect between two homes.
+      - key: TURN_URLS
+        sync: false
+      - key: TURN_USERNAME
+        sync: false
+      - key: TURN_CREDENTIAL
+        sync: false

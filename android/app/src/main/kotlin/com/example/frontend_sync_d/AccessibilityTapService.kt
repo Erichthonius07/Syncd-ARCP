@@ -2,14 +2,22 @@ package com.example.frontend_sync_d
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.annotation.SuppressLint
 import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Color
 import android.graphics.Path
+import android.graphics.PixelFormat
 import android.graphics.Point
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.Display
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 
 /**
@@ -42,6 +50,7 @@ class AccessibilityTapService : AccessibilityService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        removeBlockers()
         instance = null
         super.onDestroy()
     }
@@ -124,19 +133,151 @@ class AccessibilityTapService : AccessibilityService() {
             count++
         }
         gestureInFlight = true
-        val accepted = dispatchGesture(builder.build(), object : GestureResultCallback() {
+        val gesture = builder.build()
+        // Our own blockers would swallow the injected touch too: let touches
+        // through first, and give the system a moment to apply that.
+        if (setBlockersTouchable(false)) {
+            mainHandler.postDelayed({ dispatch(gesture, count) }, blockerSwitchMs)
+        } else {
+            dispatch(gesture, count)
+        }
+    }
+
+    private fun dispatch(gesture: GestureDescription, count: Int) {
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) = next()
             override fun onCancelled(gestureDescription: GestureDescription?) = next()
         }, mainHandler)
         if (!accepted) {
             Log.w(TAG, "dispatchGesture rejected ($count strokes)")
-            gestureInFlight = false
+            next()
         }
     }
 
     private fun next() {
         gestureInFlight = false
-        if (pending.isNotEmpty()) scheduleFlush()
+        if (pending.isNotEmpty()) {
+            scheduleFlush()
+        } else {
+            mainHandler.removeCallbacks(restoreBlockers)
+            mainHandler.postDelayed(restoreBlockers, blockerRestoreMs)
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Blocking guests' areas on the host's own screen.
+    //
+    // While a game is streamed, invisible overlays sit on top of every
+    // guest's region so the host's fingers can't press other players'
+    // buttons. They're transparent, so they don't show up in the stream.
+    // They let touches through briefly while a guest's gesture is injected.
+    // ---------------------------------------------------------------------
+    private val blockers = mutableListOf<View>()
+    private var blockedRegions: List<DoubleArray> = emptyList()
+    private var blockersTouchable = true
+    private val blockerSwitchMs = 32L
+    private val blockerRestoreMs = 400L
+    private val restoreBlockers = Runnable {
+        if (!gestureInFlight && pending.isEmpty()) setBlockersTouchable(true)
+    }
+
+    /** Regions as normalized [left, top, right, bottom]; empty list removes all. */
+    fun setBlockedRegions(regions: List<DoubleArray>) {
+        mainHandler.post {
+            blockedRegions = regions
+            showBlockers()
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Pixel positions change when the host rotates.
+        if (blockedRegions.isNotEmpty()) mainHandler.post { showBlockers() }
+    }
+
+    private fun windowManager() = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+
+    private fun blockerFlags(touchable: Boolean): Int {
+        var f = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        if (!touchable) f = f or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        return f
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun showBlockers() {
+        removeBlockers()
+        if (blockedRegions.isEmpty()) return
+        val size = screenSize()
+        val wm = windowManager()
+        for (r in blockedRegions) {
+            val left = (r[0].coerceIn(0.0, 1.0) * size.x).toInt()
+            val top = (r[1].coerceIn(0.0, 1.0) * size.y).toInt()
+            val right = (r[2].coerceIn(0.0, 1.0) * size.x).toInt()
+            val bottom = (r[3].coerceIn(0.0, 1.0) * size.y).toInt()
+            if (right <= left || bottom <= top) continue
+            val lp = WindowManager.LayoutParams(
+                right - left,
+                bottom - top,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                blockerFlags(blockersTouchable),
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                gravity = Gravity.TOP or Gravity.START
+                x = left
+                y = top
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    setFitInsetsTypes(0)
+                    layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                }
+            }
+            val view = View(this).apply {
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnTouchListener { _, _ -> true } // swallow the host's touch
+            }
+            try {
+                wm.addView(view, lp)
+                blockers.add(view)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not add blocker", e)
+            }
+        }
+        Log.i(TAG, "Blocking ${blockers.size} guest region(s)")
+    }
+
+    private fun removeBlockers() {
+        val wm = windowManager()
+        for (v in blockers) {
+            try {
+                wm.removeView(v)
+            } catch (_: Exception) {
+            }
+        }
+        blockers.clear()
+    }
+
+    /** Returns true if the state actually changed (and blockers exist). */
+    private fun setBlockersTouchable(touchable: Boolean): Boolean {
+        if (blockersTouchable == touchable) return false
+        blockersTouchable = touchable
+        if (blockers.isEmpty()) return false
+        val wm = windowManager()
+        for (v in blockers) {
+            val lp = v.layoutParams as? WindowManager.LayoutParams ?: continue
+            lp.flags = blockerFlags(touchable)
+            try {
+                wm.updateViewLayout(v, lp)
+            } catch (_: Exception) {
+            }
+        }
+        return true
     }
 
     // --- pixel-based helpers kept from the original version ---
